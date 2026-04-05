@@ -1,0 +1,147 @@
+use std::collections::HashMap;
+
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::Json;
+
+use crate::auth::CurrentUser;
+use crate::error::{AppError, AppResult};
+use crate::models::{DeviceDto, DeviceState, DiscoveredDeviceDto, RegisterDeviceRequest, UpdateDeviceRequest};
+use crate::state::AppState;
+
+pub async fn list_devices(
+    CurrentUser(_user): CurrentUser,
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> AppResult<Json<Vec<DeviceDto>>> {
+    let state_filter: Option<DeviceState> = query
+        .get("state")
+        .and_then(|s| serde_json::from_value(serde_json::Value::String(s.clone())).ok());
+    let tag_filters = query
+        .into_iter()
+        .filter_map(|(key, value)| key.strip_prefix("tag.").map(|tag| (tag.to_string(), value)))
+        .collect::<HashMap<_, _>>();
+
+    let devices = state
+        .reconcile()
+        .await?
+        .devices
+        .into_iter()
+        .filter(|device| match &state_filter {
+            Some(expected) => device.state == *expected,
+            None => true,
+        })
+        .filter(|device| {
+            tag_filters
+                .iter()
+                .all(|(key, value)| device.tags.get(key) == Some(value))
+        })
+        .collect::<Vec<_>>();
+
+    Ok(Json(devices))
+}
+
+pub async fn list_discovered_devices(
+    CurrentUser(_user): CurrentUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<DiscoveredDeviceDto>>> {
+    Ok(Json(state.reconcile().await?.discovered))
+}
+
+pub async fn register_device(
+    CurrentUser(_user): CurrentUser,
+    State(state): State<AppState>,
+    Json(request): Json<RegisterDeviceRequest>,
+) -> AppResult<Json<DeviceDto>> {
+    let reconcile = state.reconcile().await?;
+    if reconcile
+        .devices
+        .iter()
+        .any(|device| device.device_key == request.device_key)
+    {
+        return Err(AppError::Conflict(
+            "device is already registered".to_string(),
+        ));
+    }
+
+    let discovered = reconcile
+        .discovered
+        .into_iter()
+        .find(|device| device.device_key == request.device_key)
+        .ok_or_else(|| AppError::BadRequest("device is not currently discoverable".to_string()))?;
+
+    let tags = request.tags.unwrap_or_default();
+    let created = state
+        .create_device(
+            &request.device_key,
+            discovered.usb_serial.as_deref(),
+            request.name.as_deref(),
+            &tags,
+        )
+        .await?;
+
+    Ok(Json(DeviceDto {
+        id: created.id,
+        device_key: created.device_key,
+        usb_serial: created.usb_serial.or(discovered.usb_serial),
+        name: created.name,
+        created: created.created,
+        tags: created.tags,
+        state: DeviceState::Online,
+        manufacturer: discovered.manufacturer,
+        product: discovered.product,
+        tty_path: Some(discovered.tty_path),
+        usb_path: Some(discovered.usb_path),
+    }))
+}
+
+pub async fn update_device(
+    CurrentUser(_user): CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(request): Json<UpdateDeviceRequest>,
+) -> AppResult<Json<DeviceDto>> {
+    let db_device = state
+        .update_device(id, request.name.as_deref(), request.tags.as_ref())
+        .await?;
+    let cached = state.device_manager.cached();
+    let runtime = cached.get(&db_device.device_key);
+    let device_state = if runtime.is_none() {
+        DeviceState::Offline
+    } else if state.reservation_owner(db_device.id).is_some() {
+        DeviceState::Reserved
+    } else {
+        DeviceState::Online
+    };
+    Ok(Json(DeviceDto {
+        id: db_device.id,
+        device_key: db_device.device_key.clone(),
+        usb_serial: db_device
+            .usb_serial
+            .or_else(|| runtime.and_then(|info| info.usb_serial.clone())),
+        name: db_device.name,
+        created: db_device.created,
+        tags: db_device.tags,
+        state: device_state,
+        manufacturer: runtime.and_then(|info| info.manufacturer.clone()),
+        product: runtime.and_then(|info| info.product.clone()),
+        tty_path: runtime.map(|info| info.tty_path.display().to_string()),
+        usb_path: runtime.map(|info| info.usb_path.clone()),
+    }))
+}
+
+pub async fn delete_device(
+    CurrentUser(_user): CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<StatusCode> {
+    if state.reservation_owner(id).is_some() {
+        return Err(AppError::Conflict("device is reserved".to_string()));
+    }
+
+    if state.delete_device(id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(AppError::NotFound("device".to_string()))
+    }
+}

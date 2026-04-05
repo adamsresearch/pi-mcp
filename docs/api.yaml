@@ -1,0 +1,209 @@
+openapi: 3.1.0
+info:
+  title: Remote Pi API
+  version: 0.1.0
+servers:
+  - url: http://127.0.0.1:3000
+paths:
+  /api/login:
+    post:
+      summary: Login with username and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+      responses:
+        "200":
+          description: Session established
+  /api/logout:
+    post:
+      summary: Clear the current session cookie
+      responses:
+        "204":
+          description: Logged out
+  /api/me:
+    get:
+      summary: Current authenticated user
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Current user
+  /api/keys:
+    get:
+      summary: List API keys for the current user
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Key list
+    post:
+      summary: Create an API key
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+      responses:
+        "200":
+          description: Created key, including the raw key value once
+  /api/keys/{id}:
+    delete:
+      summary: Revoke an API key
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Revoked
+  /api/devices:
+    get:
+      summary: List registered devices
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - in: query
+          name: state
+          schema:
+            type: string
+        - in: query
+          name: tag.board
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Device list
+    post:
+      summary: Register a discovered device
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Registered device
+  /api/devices/discovered:
+    get:
+      summary: List currently connected but unregistered devices
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Discovered device list
+  /api/devices/{id}:
+    put:
+      summary: Update a registered device
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Updated device
+    delete:
+      summary: Delete a registered device
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Deleted
+  /api/reserve:
+    post:
+      summary: Reserve a device by id or tag match
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Reservation details
+  /api/release/{id}:
+    post:
+      summary: Release a reservation
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Released
+  /api/reservations:
+    get:
+      summary: List active reservations
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Reservation list
+  /api/devices/{id}/power:
+    post:
+      summary: Control power for a reserved device
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Power action accepted
+  /api/devices/{id}/connect:
+    get:
+      summary: WebSocket UART bridge
+      description: >
+        Upgrade to a WebSocket connection. Binary frames carry raw serial bytes.
+        Text frames carry power control and status messages.
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: remote_pi_session

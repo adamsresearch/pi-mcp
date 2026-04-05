@@ -1,0 +1,100 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
+use tokio::sync::RwLock;
+
+use crate::{BoxedAsyncReadWrite, DeviceBackend, DeviceInfo, Error, PowerAction, Result};
+
+#[derive(Debug, Default)]
+struct MockState {
+    devices: HashMap<String, DeviceInfo>,
+    power_calls: Vec<(String, PowerAction)>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MockDeviceBackend {
+    state: Arc<RwLock<MockState>>,
+}
+
+impl MockDeviceBackend {
+    pub fn new(devices: impl IntoIterator<Item = DeviceInfo>) -> Self {
+        let mut map = HashMap::new();
+        for device in devices {
+            map.insert(device.device_key.clone(), device);
+        }
+
+        Self {
+            state: Arc::new(RwLock::new(MockState {
+                devices: map,
+                power_calls: Vec::new(),
+            })),
+        }
+    }
+
+    pub async fn set_devices(&self, devices: impl IntoIterator<Item = DeviceInfo>) {
+        let mut state = self.state.write().await;
+        state.devices.clear();
+        for device in devices {
+            state.devices.insert(device.device_key.clone(), device);
+        }
+    }
+
+    pub async fn insert_device(&self, device: DeviceInfo) {
+        self.state
+            .write()
+            .await
+            .devices
+            .insert(device.device_key.clone(), device);
+    }
+
+    pub async fn remove_device(&self, device_key: &str) {
+        self.state.write().await.devices.remove(device_key);
+    }
+
+    pub async fn power_calls(&self) -> Vec<(String, PowerAction)> {
+        self.state.read().await.power_calls.clone()
+    }
+}
+
+#[async_trait]
+impl DeviceBackend for MockDeviceBackend {
+    async fn scan(&self) -> Result<HashMap<String, DeviceInfo>> {
+        Ok(self.state.read().await.devices.clone())
+    }
+
+    async fn open_serial(&self, device_key: &str) -> Result<BoxedAsyncReadWrite> {
+        if !self.state.read().await.devices.contains_key(device_key) {
+            return Err(Error::NotFound(device_key.to_string()));
+        }
+
+        let (client, mut server) = duplex(8 * 1024);
+        tokio::spawn(async move {
+            let mut buffer = vec![0_u8; 8 * 1024];
+            loop {
+                match server.read(&mut buffer).await {
+                    Ok(0) => break,
+                    Ok(read) => {
+                        if server.write_all(&buffer[..read]).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        Ok(Box::new(client))
+    }
+
+    async fn power_control(&self, device_key: &str, action: PowerAction) -> Result<()> {
+        let mut state = self.state.write().await;
+        if !state.devices.contains_key(device_key) {
+            return Err(Error::NotFound(device_key.to_string()));
+        }
+
+        state.power_calls.push((device_key.to_string(), action));
+        Ok(())
+    }
+}

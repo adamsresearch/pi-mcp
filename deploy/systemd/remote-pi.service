@@ -1,0 +1,32 @@
+[Unit]
+Description=Remote Pi web service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+# Root keeps access straightforward for /dev/tty* and /dev/bus/usb ioctl access.
+# If your host permissions are already set up via udev/groups, you can lower this.
+User=root
+Group=root
+WorkingDirectory=/var/lib/remote-pi
+StateDirectory=remote-pi
+EnvironmentFile=-/etc/remote-pi/remote-pi.env
+ExecStart=/usr/local/bin/remote-pi-web
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=no
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectClock=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
