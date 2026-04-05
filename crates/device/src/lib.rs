@@ -141,7 +141,11 @@ impl SystemDeviceBackend {
     }
 
     async fn current_devices(&self) -> Result<HashMap<String, DeviceInfo>> {
-        discovery::scan_sysfs(&self.sysfs_root, &self.dev_root)
+        let sysfs = self.sysfs_root.clone();
+        let dev = self.dev_root.clone();
+        tokio::task::spawn_blocking(move || discovery::scan_sysfs(&sysfs, &dev))
+            .await
+            .map_err(|err| Error::Discovery(format!("task join error: {err}")))?
     }
 
     async fn device_info(&self, device_key: &str) -> Result<DeviceInfo> {
@@ -160,7 +164,11 @@ impl DeviceBackend for SystemDeviceBackend {
 
     async fn open_serial(&self, device_key: &str) -> Result<BoxedAsyncReadWrite> {
         let info = self.device_info(device_key).await?;
-        serial::open_serial(&info.tty_path, self.baud_rate)
+        let tty_path = info.tty_path;
+        let baud_rate = self.baud_rate;
+        tokio::task::spawn_blocking(move || serial::open_serial(&tty_path, baud_rate))
+            .await
+            .map_err(|err| Error::Io(std::io::Error::new(std::io::ErrorKind::Other, err)))?
     }
 
     async fn power_control(&self, device_key: &str, action: PowerAction) -> Result<()> {

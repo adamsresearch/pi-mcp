@@ -145,3 +145,11 @@ pub async fn delete_device(
         Err(AppError::NotFound("device".to_string()))
     }
 }
+
+pub async fn rescan_devices(
+    CurrentUser(_user): CurrentUser,
+    State(state): State<AppState>,
+) -> AppResult<Json<Vec<DeviceDto>>> {
+    let devices = state.reconcile().await?.devices;
+    Ok(Json(devices))
+}

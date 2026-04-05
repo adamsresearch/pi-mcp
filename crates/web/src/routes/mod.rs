@@ -14,9 +14,11 @@ use crate::state::AppState;
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/", get(ui::root))
-        .route("/discovered", get(ui::discovered))
+        .route("/login", get(ui::login_page))
+        .route("/devices", get(ui::devices_page))
         .route("/device/:id", get(ui::device_console))
-        .route("/keys", get(ui::keys))
+        .route("/keys", get(ui::keys).post(keys::create_key_via_ui))
+        .route("/keys/:id/delete", post(keys::delete_key_via_ui))
         .route("/users", get(ui::users).post(users::create_user_via_ui))
         .nest(
             "/api",
@@ -31,6 +33,7 @@ pub fn router(state: AppState) -> Router {
                     get(devices::list_devices).post(devices::register_device),
                 )
                 .route("/devices/discovered", get(devices::list_discovered_devices))
+                .route("/devices/rescan", post(devices::rescan_devices))
                 .route(
                     "/devices/:id",
                     put(devices::update_device).delete(devices::delete_device),

@@ -1,8 +1,9 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
+use maud::{html, Markup};
 
-use crate::auth::{generate_token, hash_secret, CurrentUser};
+use crate::auth::{generate_token, hash_secret, CurrentUser, SessionUser};
 use crate::error::{AppError, AppResult};
 use crate::models::{CreateApiKeyRequest, CreatedApiKeyDto};
 use crate::state::{key_prefix, AppState};
@@ -25,7 +26,6 @@ pub async fn create_key(
     let record = state
         .create_api_key(user.id, &request.name, &key_hash, &prefix)
         .await?;
-
     Ok(Json(CreatedApiKeyDto {
         id: record.id,
         name: record.name,
@@ -33,6 +33,35 @@ pub async fn create_key(
         last_used: record.last_used,
         key: raw_key,
     }))
+}
+
+pub async fn create_key_via_ui(
+    SessionUser(user): SessionUser,
+    State(state): State<AppState>,
+    axum::extract::Form(form): axum::extract::Form<CreateApiKeyRequest>,
+) -> AppResult<Markup> {
+    let raw_key = generate_token(32);
+    let key_hash = hash_secret(&raw_key)?;
+    let prefix = key_prefix(&raw_key);
+    let record = state
+        .create_api_key(user.id, &form.name, &key_hash, &prefix)
+        .await?;
+
+    Ok(html! {
+        li {
+            code { (record.name) }
+            " — "
+            (record.created)
+            " "
+            form method="post" action=(format!("/keys/{}/delete", record.id)) style="display:inline" {
+                button type="submit" { "Revoke" }
+            }
+        }
+        div class="flash" {
+            "Key created (copy now, it won't be shown again): "
+            code { (raw_key) }
+        }
+    })
 }
 
 pub async fn delete_key(
@@ -45,4 +74,13 @@ pub async fn delete_key(
     } else {
         Err(AppError::NotFound("api key".to_string()))
     }
+}
+
+pub async fn delete_key_via_ui(
+    SessionUser(user): SessionUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Markup> {
+    state.delete_api_key(user.id, id).await?;
+    Ok(html! { "" })
 }
