@@ -20,7 +20,9 @@ use remote_pi_device::{DeviceManager, PowerAction};
 use crate::auth::{bearer_token_from_headers, session_token_from_headers, verify_secret, AuthUser};
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
-use crate::models::{ApiKeyDto, DeviceDto, DeviceState, DiscoveredDeviceDto, ReservationDto, Tags, UserDto};
+use crate::models::{
+    ApiKeyDto, DeviceDto, DeviceState, DiscoveredDeviceDto, ReservationDto, Tags, UserDto,
+};
 
 #[derive(Debug, Clone)]
 struct UserRecord {
@@ -37,6 +39,7 @@ struct ApiKeyRecord {
     username: String,
     is_admin: bool,
     key_hash: String,
+    key_prefix: String,
 }
 
 #[derive(Debug, Clone)]
@@ -98,7 +101,9 @@ impl AppState {
     }
 
     pub fn reservation_owner(&self, device_id: i64) -> Option<i64> {
-        self.reservations.get(&device_id).map(|entry| *entry.value())
+        self.reservations
+            .get(&device_id)
+            .map(|entry| *entry.value())
     }
 
     pub fn try_reserve(&self, device_id: i64, user_id: i64) -> AppResult<()> {
@@ -152,36 +157,48 @@ impl AppState {
 
     async fn authenticate_api_key(&self, token: &str) -> AppResult<Option<AuthUser>> {
         let prefix = key_prefix(token);
-        let record = self
+        let records = self
             .db
             .with_conn(|conn| {
-                conn.query_row(
-                    "SELECT api_keys.id, api_keys.user_id, users.username, users.is_admin, api_keys.key_hash
+                let mut stmt = conn.prepare(
+                    "SELECT api_keys.id, api_keys.user_id, users.username, users.is_admin,
+                            api_keys.key_hash, api_keys.key_prefix
                      FROM api_keys
                      JOIN users ON users.id = api_keys.user_id
-                     WHERE api_keys.key_prefix = ?1",
-                    [&prefix],
-                    |row| {
-                        Ok(ApiKeyRecord {
-                            id: row.get(0)?,
-                            user_id: row.get(1)?,
-                            username: row.get(2)?,
-                            is_admin: row.get::<_, i64>(3)? != 0,
-                            key_hash: row.get(4)?,
-                        })
-                    },
-                )
-                .optional()
-                .map_err(Into::into)
+                     WHERE api_keys.key_prefix = ?1 OR api_keys.key_prefix = ''",
+                )?;
+                let rows = stmt.query_map([&prefix], |row| {
+                    Ok(ApiKeyRecord {
+                        id: row.get(0)?,
+                        user_id: row.get(1)?,
+                        username: row.get(2)?,
+                        is_admin: row.get::<_, i64>(3)? != 0,
+                        key_hash: row.get(4)?,
+                        key_prefix: row.get(5)?,
+                    })
+                })?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(Into::into)
             })
             .await?;
 
-        let Some(record) = record else {
+        let Some(record) = records
+            .into_iter()
+            .find(|candidate| verify_secret(token, &candidate.key_hash))
+        else {
             return Ok(None);
         };
 
-        if !verify_secret(token, &record.key_hash) {
-            return Ok(None);
+        if record.key_prefix.is_empty() {
+            self.db
+                .with_conn(|conn| {
+                    conn.execute(
+                        "UPDATE api_keys SET key_prefix = ?2 WHERE id = ?1",
+                        params![record.id, &prefix],
+                    )?;
+                    Ok(())
+                })
+                .await?;
         }
 
         self.db
@@ -312,7 +329,8 @@ impl AppState {
         key_hash: &str,
         key_prefix: &str,
     ) -> AppResult<ApiKeyDto> {
-        if name.trim().is_empty() {
+        let name = name.trim();
+        if name.is_empty() {
             return Err(AppError::BadRequest("key name is required".to_string()));
         }
 
@@ -344,8 +362,6 @@ impl AppState {
             })
             .await
     }
-
-
 
     pub async fn list_registered_devices(&self) -> AppResult<Vec<DbDevice>> {
         self.db
@@ -529,7 +545,9 @@ impl AppState {
                 let mut device_names = HashMap::new();
                 for &id in &device_ids {
                     let name: Option<String> = conn
-                        .query_row("SELECT name FROM devices WHERE id = ?1", [id], |row| row.get(0))
+                        .query_row("SELECT name FROM devices WHERE id = ?1", [id], |row| {
+                            row.get(0)
+                        })
                         .optional()?
                         .flatten();
                     device_names.insert(id, name);
@@ -537,7 +555,9 @@ impl AppState {
                 let mut usernames = HashMap::new();
                 for &id in &user_ids {
                     let username: Option<String> = conn
-                        .query_row("SELECT username FROM users WHERE id = ?1", [id], |row| row.get(0))
+                        .query_row("SELECT username FROM users WHERE id = ?1", [id], |row| {
+                            row.get(0)
+                        })
                         .optional()?;
                     usernames.insert(id, username);
                 }
@@ -634,4 +654,88 @@ fn load_tags(conn: &rusqlite::Connection, device_id: i64) -> AppResult<Tags> {
     })?;
     rows.collect::<rusqlite::Result<HashMap<_, _>>>()
         .map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use axum::http::header::AUTHORIZATION;
+    use axum::http::HeaderMap;
+    use remote_pi_device::mock::MockDeviceBackend;
+    use remote_pi_device::DeviceManager;
+    use tempfile::tempdir;
+
+    use crate::auth::hash_secret;
+    use crate::db::Db;
+
+    use super::{key_prefix, AppState};
+
+    #[tokio::test]
+    async fn legacy_api_keys_with_empty_prefix_still_authenticate() {
+        let temp = tempdir().unwrap();
+        let db_path = temp.path().join("legacy.sqlite");
+
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE users (
+                    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT    UNIQUE NOT NULL,
+                    pw_hash  TEXT    NOT NULL,
+                    is_admin INTEGER NOT NULL DEFAULT 0,
+                    created  TEXT    NOT NULL DEFAULT (datetime('now'))
+                );
+                CREATE TABLE api_keys (
+                    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    key_hash  TEXT    NOT NULL,
+                    name      TEXT    NOT NULL,
+                    created   TEXT    NOT NULL DEFAULT (datetime('now')),
+                    last_used TEXT
+                );",
+            )
+            .unwrap();
+
+            let token = "legacy-test-token";
+            let key_hash = hash_secret(token).unwrap();
+            conn.execute(
+                "INSERT INTO users (username, pw_hash, is_admin) VALUES (?1, ?2, 1)",
+                rusqlite::params!["admin", hash_secret("admin").unwrap()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO api_keys (user_id, key_hash, name) VALUES (1, ?1, 'legacy')",
+                [key_hash],
+            )
+            .unwrap();
+        }
+
+        let db = Db::open(&db_path).await.unwrap();
+        let state = AppState::new(
+            db.clone(),
+            DeviceManager::new(Arc::new(MockDeviceBackend::default())),
+        );
+
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, "Bearer legacy-test-token".parse().unwrap());
+
+        let user = state
+            .authenticate_headers(&headers)
+            .await
+            .unwrap()
+            .expect("legacy key should authenticate");
+        assert_eq!(user.username, "admin");
+
+        let stored_prefix: String = db
+            .with_conn(|conn| {
+                conn.query_row("SELECT key_prefix FROM api_keys WHERE id = 1", [], |row| {
+                    row.get(0)
+                })
+                .map_err(Into::into)
+            })
+            .await
+            .unwrap();
+        assert_eq!(stored_prefix, key_prefix("legacy-test-token"));
+    }
 }

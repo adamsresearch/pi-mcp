@@ -1,10 +1,12 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
+use maud::Markup;
 
-use crate::auth::CurrentUser;
+use crate::auth::{CurrentUser, SessionUser};
 use crate::error::{AppError, AppResult};
 use crate::models::{DeviceState, ReservationDto, ReserveRequest};
+use crate::routes::ui;
 use crate::state::AppState;
 
 pub async fn reserve_device(
@@ -12,6 +14,31 @@ pub async fn reserve_device(
     State(state): State<AppState>,
     Json(request): Json<ReserveRequest>,
 ) -> AppResult<Json<ReservationDto>> {
+    Ok(Json(reserve_device_impl(&state, user, request).await?))
+}
+
+pub async fn reserve_device_via_ui(
+    SessionUser(user): SessionUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Markup> {
+    reserve_device_impl(
+        &state,
+        user,
+        ReserveRequest {
+            device_id: Some(id),
+            tags: None,
+        },
+    )
+    .await?;
+    ui::render_devices_section(&state).await
+}
+
+async fn reserve_device_impl(
+    state: &AppState,
+    user: crate::auth::AuthUser,
+    request: ReserveRequest,
+) -> AppResult<ReservationDto> {
     let reconcile = state.reconcile().await?;
 
     let selected = if let Some(device_id) = request.device_id {
@@ -43,12 +70,12 @@ pub async fn reserve_device(
     }
 
     state.try_reserve(selected.id, user.id)?;
-    Ok(Json(ReservationDto {
+    Ok(ReservationDto {
         device_id: selected.id,
         device_name: selected.name,
         user_id: user.id,
         username: user.username,
-    }))
+    })
 }
 
 pub async fn release_device(

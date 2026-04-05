@@ -13,42 +13,47 @@ pub async fn login_page() -> Markup {
         "Login — Remote Pi",
         html! {},
         html! {
-            div class="login-box" {
-                h1 { "remote-pi" }
-                form id="login-form" {
-                    div class="field" {
-                        label for="username" { "user" }
-                        input type="text" name="username" id="username" autofocus;
+            section class="login-shell" {
+                div class="login-box" {
+                    h1 { "remote-pi" }
+                    form id="login-form" {
+                        div class="field" {
+                            label for="username" { "user" }
+                            input type="text" name="username" id="username" autofocus;
+                        }
+                        div class="field" {
+                            label for="password" { "pass" }
+                            input type="password" name="password" id="password";
+                        }
+                        button type="submit" { "login" }
                     }
-                    div class="field" {
-                        label for="password" { "pass" }
-                        input type="password" name="password" id="password";
-                    }
-                    button type="submit" { "login" }
+                    pre id="login-status" {}
+                    (inline_script(
+                        "document.getElementById('login-form').addEventListener('submit',async e=>{\
+                            e.preventDefault();\
+                            const f=new FormData(e.target);\
+                            const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},\
+                            body:JSON.stringify({username:f.get('username'),password:f.get('password')})});\
+                            if(r.ok){window.location='/';return}\
+                            const j=await r.json();\
+                            document.getElementById('login-status').textContent=j.error||'login failed';\
+                        });"
+                    ))
                 }
-                pre id="login-status" {}
-                (inline_script(
-                    "document.getElementById('login-form').addEventListener('submit',async e=>{\
-                        e.preventDefault();\
-                        const f=new FormData(e.target);\
-                        const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},\
-                        body:JSON.stringify({username:f.get('username'),password:f.get('password')})});\
-                        if(r.ok){window.location='/';return}\
-                        const j=await r.json();\
-                        document.getElementById('login-status').textContent=j.error||'login failed';\
-                    });"
-                ))
             }
         },
     )
 }
 
-pub async fn root(
-    UiUser(user): UiUser,
-    State(state): State<AppState>,
-) -> Result<Markup, Redirect> {
-    let reconcile = state.reconcile().await.map_err(|_| Redirect::to("/login"))?;
-    let reservations = state.list_reservations().await.map_err(|_| Redirect::to("/login"))?;
+pub async fn root(UiUser(user): UiUser, State(state): State<AppState>) -> Result<Markup, Redirect> {
+    let reconcile = state
+        .reconcile()
+        .await
+        .map_err(|_| Redirect::to("/login"))?;
+    let reservations = state
+        .list_reservations()
+        .await
+        .map_err(|_| Redirect::to("/login"))?;
 
     let n_registered = reconcile.devices.len();
     let n_online = reconcile
@@ -117,7 +122,9 @@ pub async fn devices_page(
     UiUser(user): UiUser,
     State(state): State<AppState>,
 ) -> Result<Markup, Redirect> {
-    let reconcile = state.reconcile().await.map_err(|_| Redirect::to("/login"))?;
+    let devices = render_devices_section(&state)
+        .await
+        .map_err(|_| Redirect::to("/login"))?;
 
     Ok(layout(
         "Devices — Remote Pi",
@@ -125,15 +132,27 @@ pub async fn devices_page(
         html! {
             div class="toolbar" {
                 h2 { "Devices" }
-                button hx-post="/api/devices/rescan" hx-target="#device-section" hx-swap="innerHTML" {
-                    "rescan"
+                form
+                    method="post"
+                    action="/devices/rescan"
+                    class="inline-form"
+                    hx-post="/devices/rescan"
+                    hx-target="#device-section"
+                    hx-swap="innerHTML"
+                {
+                    button type="submit" { "rescan" }
                 }
             }
             div id="device-section" {
-                (devices_section(&reconcile.devices, &reconcile.discovered))
+                (devices)
             }
         },
     ))
+}
+
+pub(crate) async fn render_devices_section(state: &AppState) -> crate::error::AppResult<Markup> {
+    let reconcile = state.reconcile().await?;
+    Ok(devices_section(&reconcile.devices, &reconcile.discovered))
 }
 
 fn devices_section(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) -> Markup {
@@ -173,39 +192,65 @@ fn devices_section(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) ->
                                 td { code class="dim" { (device.tty_path.as_deref().unwrap_or("—")) } }
                                 td class="actions" {
                                     @if device.state == DeviceState::Online {
-                                        button
-                                            hx-post="/api/reserve"
-                                            hx-vals=(format!("{{\"device_id\":{}}}", device.id))
-                                            hx-headers="{\"Content-Type\":\"application/json\"}"
-                                            hx-swap="none" { "reserve" }
+                                        form
+                                            method="post"
+                                            action=(format!("/devices/{}/reserve", device.id))
+                                            class="inline-form"
+                                            hx-post=(format!("/devices/{}/reserve", device.id))
+                                            hx-target="#device-section"
+                                            hx-swap="innerHTML"
+                                        {
+                                            button type="submit" { "reserve" }
+                                        }
                                     }
                                     @if device.state == DeviceState::Online || device.state == DeviceState::Offline {
-                                        button
-                                            hx-delete=(format!("/api/devices/{}", device.id))
-                                            hx-target="closest tr"
-                                            hx-swap="outerHTML"
-                                            hx-confirm="Unregister this device?" { "unreg" }
+                                        form
+                                            method="post"
+                                            action=(format!("/devices/{}/delete", device.id))
+                                            class="inline-form"
+                                            hx-post=(format!("/devices/{}/delete", device.id))
+                                            hx-target="#device-section"
+                                            hx-swap="innerHTML"
+                                            hx-confirm="Unregister this device?"
+                                        {
+                                            button type="submit" { "unreg" }
+                                        }
                                     }
                                     @if device.state != DeviceState::Offline {
                                         span class="power-group" {
-                                            button
-                                                hx-post=(format!("/api/devices/{}/power", device.id))
-                                                hx-vals="{\"action\":\"on\"}"
-                                                hx-headers="{\"Content-Type\":\"application/json\"}"
-                                                hx-swap="none"
-                                                title="Power On" { "▲" }
-                                            button
-                                                hx-post=(format!("/api/devices/{}/power", device.id))
-                                                hx-vals="{\"action\":\"off\"}"
-                                                hx-headers="{\"Content-Type\":\"application/json\"}"
-                                                hx-swap="none"
-                                                title="Power Off" { "▼" }
-                                            button
-                                                hx-post=(format!("/api/devices/{}/power", device.id))
-                                                hx-vals="{\"action\":\"cycle\"}"
-                                                hx-headers="{\"Content-Type\":\"application/json\"}"
-                                                hx-swap="none"
-                                                title="Power Cycle" { "↻" }
+                                            form
+                                                method="post"
+                                                action=(format!("/devices/{}/power", device.id))
+                                                class="inline-form"
+                                                hx-post=(format!("/devices/{}/power", device.id))
+                                                hx-target="#device-section"
+                                                hx-swap="innerHTML"
+                                            {
+                                                input type="hidden" name="action" value="on";
+                                                button type="submit" title="Power On" { "▲" }
+                                            }
+                                            form
+                                                method="post"
+                                                action=(format!("/devices/{}/power", device.id))
+                                                class="inline-form"
+                                                hx-post=(format!("/devices/{}/power", device.id))
+                                                hx-target="#device-section"
+                                                hx-swap="innerHTML"
+                                            {
+                                                input type="hidden" name="action" value="off";
+                                                button type="submit" title="Power Off" { "▼" }
+                                            }
+                                            form
+                                                method="post"
+                                                action=(format!("/devices/{}/power", device.id))
+                                                class="inline-form"
+                                                hx-post=(format!("/devices/{}/power", device.id))
+                                                hx-target="#device-section"
+                                                hx-swap="innerHTML"
+                                            {
+                                                input type="hidden" name="action" value="cycle";
+                                                button type="submit" title="Power Cycle" { "↻" }
+                                            }
                                         }
                                     }
                                 }
@@ -242,12 +287,17 @@ fn devices_section(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) ->
                                 td { code class="dim" { (&device.tty_path) } }
                                 td { code class="dim" { (&device.usb_path) } }
                                 td {
-                                    button
-                                        hx-post="/api/devices"
-                                        hx-vals=(format!("{{\"device_key\":\"{}\"}}", device.device_key))
-                                        hx-headers="{\"Content-Type\":\"application/json\"}"
-                                        hx-swap="none"
-                                        { "register" }
+                                    form
+                                        method="post"
+                                        action="/devices/register"
+                                        class="inline-form"
+                                        hx-post="/devices/register"
+                                        hx-target="#device-section"
+                                        hx-swap="innerHTML"
+                                    {
+                                        input type="hidden" name="device_key" value=(&device.device_key);
+                                        button type="submit" { "register" }
+                                    }
                                 }
                             }
                         }
@@ -258,11 +308,11 @@ fn devices_section(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) ->
     }
 }
 
-pub async fn keys(
-    UiUser(user): UiUser,
-    State(state): State<AppState>,
-) -> Result<Markup, Redirect> {
-    let keys = state.list_api_keys(user.id).await.map_err(|_| Redirect::to("/login"))?;
+pub async fn keys(UiUser(user): UiUser, State(state): State<AppState>) -> Result<Markup, Redirect> {
+    let keys = state
+        .list_api_keys(user.id)
+        .await
+        .map_err(|_| Redirect::to("/login"))?;
     Ok(layout(
         "Keys — Remote Pi",
         nav(&user.username, user.is_admin),
@@ -309,7 +359,10 @@ pub async fn users(
     UiAdminUser(user): UiAdminUser,
     State(state): State<AppState>,
 ) -> Result<Markup, Redirect> {
-    let users = state.list_users().await.map_err(|_| Redirect::to("/login"))?;
+    let users = state
+        .list_users()
+        .await
+        .map_err(|_| Redirect::to("/login"))?;
     Ok(layout(
         "Users — Remote Pi",
         nav(&user.username, true),
@@ -356,7 +409,10 @@ pub async fn device_console(
         .ok_or_else(|| Redirect::to("/devices"))?;
 
     Ok(layout(
-        &format!("{} — Remote Pi", device.name.as_deref().unwrap_or("Console")),
+        &format!(
+            "{} — Remote Pi",
+            device.name.as_deref().unwrap_or("Console")
+        ),
         nav(&user.username, user.is_admin),
         html! {
             h2 { (device.name.as_deref().unwrap_or(&format!("Device {}", device.id))) }
@@ -519,8 +575,12 @@ input[type=text], input[type=password] {
 .field label { display: block; color: var(--fg-dim); font-size: 0.85rem }
 .field-row { display: flex; align-items: center; gap: 0.5rem; margin: 0.35rem 0 }
 .field-row label { color: var(--fg-dim) }
-.login-box { max-width: 20rem; margin: 4rem auto }
+.inline-form { display: inline }
+.login-shell { min-height: min(70vh, 32rem); display: grid; place-items: center }
+.login-box { width: min(100%, 20rem); }
 .login-box h1 { font-size: 1.2rem; margin-bottom: 1rem; text-align: center }
+.login-box input, .login-box button { width: 100% }
+.login-box .field { text-align: left }
 .login-box button { width: 100%; margin-top: 0.5rem }
 #login-status { color: var(--red); margin-top: 0.5rem }
 .flash { background: var(--bg-flash); padding: 0.3rem 0.5rem; margin: 0.5rem 0; border: 1px solid var(--accent); font-size: 0.85rem; word-break: break-all }

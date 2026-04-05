@@ -1,12 +1,16 @@
 use std::collections::HashMap;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
+use maud::Markup;
 
-use crate::auth::CurrentUser;
+use crate::auth::{CurrentUser, SessionUser};
 use crate::error::{AppError, AppResult};
-use crate::models::{DeviceDto, DeviceState, DiscoveredDeviceDto, RegisterDeviceRequest, UpdateDeviceRequest};
+use crate::models::{
+    DeviceDto, DeviceState, DiscoveredDeviceDto, RegisterDeviceRequest, UpdateDeviceRequest,
+};
+use crate::routes::ui;
 use crate::state::AppState;
 
 pub async fn list_devices(
@@ -53,6 +57,22 @@ pub async fn register_device(
     State(state): State<AppState>,
     Json(request): Json<RegisterDeviceRequest>,
 ) -> AppResult<Json<DeviceDto>> {
+    Ok(Json(register_device_impl(&state, request).await?))
+}
+
+pub async fn register_device_via_ui(
+    SessionUser(_user): SessionUser,
+    State(state): State<AppState>,
+    Form(request): Form<RegisterDeviceRequest>,
+) -> AppResult<Markup> {
+    register_device_impl(&state, request).await?;
+    ui::render_devices_section(&state).await
+}
+
+async fn register_device_impl(
+    state: &AppState,
+    request: RegisterDeviceRequest,
+) -> AppResult<DeviceDto> {
     let reconcile = state.reconcile().await?;
     if reconcile
         .devices
@@ -80,7 +100,7 @@ pub async fn register_device(
         )
         .await?;
 
-    Ok(Json(DeviceDto {
+    Ok(DeviceDto {
         id: created.id,
         device_key: created.device_key,
         usb_serial: created.usb_serial.or(discovered.usb_serial),
@@ -92,7 +112,7 @@ pub async fn register_device(
         product: discovered.product,
         tty_path: Some(discovered.tty_path),
         usb_path: Some(discovered.usb_path),
-    }))
+    })
 }
 
 pub async fn update_device(
@@ -135,6 +155,19 @@ pub async fn delete_device(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> AppResult<StatusCode> {
+    delete_device_impl(&state, id).await
+}
+
+pub async fn delete_device_via_ui(
+    SessionUser(_user): SessionUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Markup> {
+    delete_device_impl(&state, id).await?;
+    ui::render_devices_section(&state).await
+}
+
+async fn delete_device_impl(state: &AppState, id: i64) -> AppResult<StatusCode> {
     if state.reservation_owner(id).is_some() {
         return Err(AppError::Conflict("device is reserved".to_string()));
     }
@@ -152,4 +185,11 @@ pub async fn rescan_devices(
 ) -> AppResult<Json<Vec<DeviceDto>>> {
     let devices = state.reconcile().await?.devices;
     Ok(Json(devices))
+}
+
+pub async fn rescan_devices_via_ui(
+    SessionUser(_user): SessionUser,
+    State(state): State<AppState>,
+) -> AppResult<Markup> {
+    ui::render_devices_section(&state).await
 }

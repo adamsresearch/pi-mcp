@@ -54,12 +54,19 @@ pub async fn create_key_via_ui(
             (record.created)
             " "
             form method="post" action=(format!("/keys/{}/delete", record.id)) style="display:inline" {
-                button type="submit" { "Revoke" }
+                button
+                    type="submit"
+                    hx-post=(format!("/keys/{}/delete", record.id))
+                    hx-target="closest li"
+                    hx-swap="outerHTML"
+                    hx-confirm="Revoke this key?" { "revoke" }
             }
         }
-        div class="flash" {
-            "Key created (copy now, it won't be shown again): "
-            code { (raw_key) }
+        div id="key-flash" hx-swap-oob="true" {
+            div class="flash" {
+                "Key created (copy now, it won't be shown again): "
+                code { (raw_key) }
+            }
         }
     })
 }

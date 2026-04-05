@@ -1,14 +1,16 @@
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Form, Path, Query, State};
 use axum::response::Response;
 use axum::Json;
 use futures_util::{SinkExt, StreamExt};
+use maud::Markup;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::auth::CurrentUser;
+use crate::auth::{CurrentUser, SessionUser};
 use crate::error::{AppError, AppResult};
 use crate::models::{PowerRequest, ServerMessage, SocketControlMessage};
+use crate::routes::ui;
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -22,11 +24,30 @@ pub async fn power_device(
     Path(id): Path<i64>,
     Json(request): Json<PowerRequest>,
 ) -> AppResult<()> {
+    power_device_impl(&state, user.id, id, request).await
+}
+
+pub async fn power_device_via_ui(
+    SessionUser(user): SessionUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Form(request): Form<PowerRequest>,
+) -> AppResult<Markup> {
+    power_device_impl(&state, user.id, id, request).await?;
+    ui::render_devices_section(&state).await
+}
+
+async fn power_device_impl(
+    state: &AppState,
+    user_id: i64,
+    id: i64,
+    request: PowerRequest,
+) -> AppResult<()> {
     let device = state
         .get_device(id)
         .await?
         .ok_or_else(|| AppError::NotFound("device".to_string()))?;
-    state.ensure_reservation_owner(id, user.id).await?;
+    state.ensure_reservation_owner(id, user_id).await?;
     state.power_device(&device.device_key, request.action).await
 }
 
@@ -61,7 +82,13 @@ async fn handle_socket(socket: WebSocket, state: AppState, device_key: String) {
     let serial = match state.device_manager.open_serial(&device_key).await {
         Ok(serial) => serial,
         Err(err) => {
-            let _ = send_message(&mut sender, &ServerMessage::Error { message: err.to_string() }).await;
+            let _ = send_message(
+                &mut sender,
+                &ServerMessage::Error {
+                    message: err.to_string(),
+                },
+            )
+            .await;
             return;
         }
     };

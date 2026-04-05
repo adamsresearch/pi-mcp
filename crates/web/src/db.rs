@@ -44,7 +44,40 @@ impl Db {
 }
 
 fn init_connection(conn: &Connection) -> AppResult<()> {
-    conn.execute_batch(INIT_SQL)?;
     conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    conn.execute_batch(INIT_SQL)?;
+    migrate_connection(conn)?;
     Ok(())
+}
+
+fn migrate_connection(conn: &Connection) -> AppResult<()> {
+    ensure_column(conn, "api_keys", "key_prefix", "TEXT NOT NULL DEFAULT ''")?;
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_api_keys_key_prefix ON api_keys(key_prefix);",
+    )?;
+    Ok(())
+}
+
+fn ensure_column(conn: &Connection, table: &str, column: &str, definition: &str) -> AppResult<()> {
+    if table_has_column(conn, table, column)? {
+        return Ok(());
+    }
+
+    conn.execute_batch(&format!(
+        "ALTER TABLE {table} ADD COLUMN {column} {definition};"
+    ))?;
+    Ok(())
+}
+
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> AppResult<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+
+    for name in rows {
+        if name? == column {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
 }
