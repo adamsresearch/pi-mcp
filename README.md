@@ -21,9 +21,9 @@ cargo run -p remote-pi-web -- --admin-password changeme
 ```
 
 This server expects `uhubctl` to be installed on the host. Only hubs that
-`uhubctl` detects as supported smart hubs are supported for power control.
+`uhubctl` detects as supported smart hubs are supported.
 
-Install host permissions once so the service does not need to run as `root`:
+On linux, install host permissions once so the service does not need to run as `root`:
 
 ```bash
 sudo ./target/release/remote-pi-web setup
