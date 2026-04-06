@@ -35,6 +35,10 @@ class UartStream:
     def write(self, data: bytes) -> None:
         self._ws.send_binary(data)
 
+    def send_control(self, message: dict) -> None:
+        """Send a JSON control message to the server via a text frame."""
+        self._ws.send(json.dumps(message))
+
     def close(self) -> None:
         self._ws.close()
 

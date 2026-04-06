@@ -100,17 +100,73 @@ finally:
 
 `UartStream.read()` blocks until it receives serial bytes. Control/status websocket messages are handled internally.
 
+### 5. UART Configuration
+
+Change the baud rate on a live connection by sending a control message:
+
+```python
+stream = client.connect(device_id)
+stream.send_control({"type": "set_uart", "baud_rate": 460800})
+```
+
+The server closes and reopens the serial port at the new baud rate, then sends back a `{"type": "uart_configured", "baud_rate": 460800}` acknowledgment.
+
+### 6. Bootloading
+
+Upload a binary to a Raspberry Pi running the bootloader `kernel.img`:
+
+```python
+from remote_pi import RemotePiClient, bootload
+
+client = RemotePiClient("http://127.0.0.1:3000", "rp_...")
+reservation = client.reserve(device_id=12)
+stream = client.connect(12)
+
+code = open("hello.bin", "rb").read()
+
+try:
+    stream = bootload(
+        stream,
+        code,
+        timeout=10.0,
+        on_print=lambda msg: print(f"[pi] {msg.decode(errors='replace')}"),
+    )
+    print("boot successful!")
+
+    # Read output from the loaded program
+    while True:
+        data = stream.read()
+        print(data.decode(errors="replace"), end="")
+finally:
+    client.release(12)
+```
+
+The `bootload()` function implements the full bootloader protocol:
+- Waits for `GET_PROG_INFO` from the pi (with configurable timeout)
+- Sends program info (address, size, CRC32)
+- Transfers the code
+- Waits for `BOOT_SUCCESS`
+- Returns the stream for interaction with the loaded program
+
+The `on_print` callback receives `boot_putk` messages the pi sends during the protocol.
+
 ## Example Scripts
 
-Two runnable examples are included in `examples/device_management.py` and `examples/streaming.py`.
+Runnable examples are in `examples/`:
+
+| Script | Description |
+|---|---|
+| `device_management.py` | List devices, reserve, power control |
+| `streaming.py` | Connect to a device and send/receive serial data |
+| `bootloading.py` | Upload a binary via the bootloader protocol |
+| `uart_config.py` | Change baud rate on a live connection |
 
 Run them like this:
 
 ```bash
 export REMOTE_PI_SERVER=http://127.0.0.1:3000
 export REMOTE_PI_KEY=rp_...
-python examples/device_management.py
-python examples/streaming.py
+python examples/bootloading.py path/to/hello.bin
 ```
 
-`examples/streaming.py` also accepts `REMOTE_PI_TAG_BOARD=<value>` to reserve by tag instead of by explicit device id lookup.
+`streaming.py` and `bootloading.py` also accept `REMOTE_PI_TAG_BOARD=<value>` to reserve by tag.
