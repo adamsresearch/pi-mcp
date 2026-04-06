@@ -16,6 +16,19 @@ use tracing::debug;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct UartConfig {
+    pub baud_rate: u32,
+}
+
+impl Default for UartConfig {
+    fn default() -> Self {
+        Self {
+            baud_rate: 115_200,
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("device not found: {0}")]
@@ -60,7 +73,7 @@ pub struct DeviceInfo {
 #[async_trait]
 pub trait DeviceBackend: Send + Sync + 'static {
     async fn scan(&self) -> Result<HashMap<String, DeviceInfo>>;
-    async fn open_serial(&self, device_key: &str) -> Result<BoxedAsyncReadWrite>;
+    async fn open_serial(&self, device_key: &str, config: &UartConfig) -> Result<BoxedAsyncReadWrite>;
     async fn power_control(&self, info: DeviceInfo, action: PowerAction) -> Result<()>;
 }
 
@@ -109,8 +122,8 @@ impl DeviceManager {
             .unwrap_or(false)
     }
 
-    pub async fn open_serial(&self, device_key: &str) -> Result<BoxedAsyncReadWrite> {
-        self.backend.open_serial(device_key).await
+    pub async fn open_serial(&self, device_key: &str, config: &UartConfig) -> Result<BoxedAsyncReadWrite> {
+        self.backend.open_serial(device_key, config).await
     }
 
     pub async fn power_control(&self, device_key: &str, action: PowerAction) -> Result<()> {
@@ -139,7 +152,6 @@ impl DeviceManager {
 pub struct SystemDeviceBackend {
     sysfs_root: PathBuf,
     dev_root: PathBuf,
-    baud_rate: u32,
 }
 
 impl Default for SystemDeviceBackend {
@@ -147,7 +159,6 @@ impl Default for SystemDeviceBackend {
         Self {
             sysfs_root: PathBuf::from("/sys/bus/usb/devices"),
             dev_root: PathBuf::from("/dev"),
-            baud_rate: 115_200,
         }
     }
 }
@@ -156,12 +167,10 @@ impl SystemDeviceBackend {
     pub fn new(
         sysfs_root: impl Into<PathBuf>,
         dev_root: impl Into<PathBuf>,
-        baud_rate: u32,
     ) -> Self {
         Self {
             sysfs_root: sysfs_root.into(),
             dev_root: dev_root.into(),
-            baud_rate,
         }
     }
 
@@ -187,17 +196,17 @@ impl DeviceBackend for SystemDeviceBackend {
         self.current_devices().await
     }
 
-    async fn open_serial(&self, device_key: &str) -> Result<BoxedAsyncReadWrite> {
+    async fn open_serial(&self, device_key: &str, config: &UartConfig) -> Result<BoxedAsyncReadWrite> {
         let info = self.device_info(device_key).await?;
         let tty_path = info.tty_path;
-        let baud_rate = self.baud_rate;
+        let config = *config;
         debug!(
             device_key,
             tty_path = %tty_path.display(),
-            baud_rate,
+            baud_rate = config.baud_rate,
             "opening serial device"
         );
-        tokio::task::spawn_blocking(move || serial::open_serial(&tty_path, baud_rate))
+        tokio::task::spawn_blocking(move || serial::open_serial(&tty_path, &config))
             .await
             .map_err(|err| Error::Io(std::io::Error::new(std::io::ErrorKind::Other, err)))?
     }

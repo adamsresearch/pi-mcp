@@ -8,6 +8,8 @@ use remote_pi_sdk::{Client, ReserveRequest};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use remote_pi_sdk::{BootloaderConfig, bootload};
+
 #[derive(Debug, Parser)]
 #[command(name = "remote-pi-cli")]
 struct Cli {
@@ -33,6 +35,14 @@ enum Command {
     },
     Connect {
         device_id: i64,
+    },
+    Bootload {
+        device_id: i64,
+        /// Path to the binary to upload
+        binary: PathBuf,
+        /// Timeout in seconds waiting for the pi
+        #[arg(long, default_value_t = 10)]
+        timeout: u64,
     },
     Power {
         device_id: i64,
@@ -152,6 +162,41 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         stdout.write_all(&data).await?;
                         stdout.flush().await?;
                     }
+                }
+            }
+        }
+        Command::Bootload {
+            device_id,
+            binary,
+            timeout,
+        } => {
+            let code = std::fs::read(&binary)?;
+            eprintln!(
+                "bootloading {} ({} bytes) to device {}...",
+                binary.display(),
+                code.len(),
+                device_id
+            );
+            let stream = client.connect(device_id).await?;
+            let config = BootloaderConfig {
+                timeout: Duration::from_secs(timeout),
+                ..Default::default()
+            };
+            let result = bootload(stream, &code, &config, |output| {
+                let _ = std::io::Write::write_all(&mut std::io::stderr(), output);
+            })
+            .await?;
+            eprintln!("boot successful!");
+            // Enter echo mode: forward all pi output to stdout
+            let mut stream = result.stream;
+            let mut stdout = tokio::io::stdout();
+            loop {
+                match stream.read().await {
+                    Ok(data) => {
+                        stdout.write_all(&data).await?;
+                        stdout.flush().await?;
+                    }
+                    Err(_) => break,
                 }
             }
         }

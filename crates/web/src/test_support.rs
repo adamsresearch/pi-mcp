@@ -24,12 +24,15 @@ pub struct TestApp {
 
 impl TestApp {
     pub async fn spawn() -> Self {
+        Self::spawn_with_backend(MockDeviceBackend::default()).await
+    }
+
+    pub async fn spawn_with_backend(backend: MockDeviceBackend) -> Self {
         let db = Db::open_in_memory().await.unwrap();
         ensure_bootstrap_admin(&db, Some("admin".to_string()))
             .await
             .unwrap();
 
-        let backend = MockDeviceBackend::default();
         let state = AppState::new(db, DeviceManager::new(Arc::new(backend.clone())));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();

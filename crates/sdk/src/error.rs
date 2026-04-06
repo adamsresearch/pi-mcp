@@ -12,4 +12,6 @@ pub enum SdkError {
     Json(#[from] serde_json::Error),
     #[error("api error: {0}")]
     Api(String),
+    #[error("bootloader error: {0}")]
+    Bootloader(String),
 }

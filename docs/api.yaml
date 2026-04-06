@@ -196,8 +196,26 @@ paths:
     get:
       summary: WebSocket UART bridge
       description: >
-        Upgrade to a WebSocket connection. Binary frames carry raw serial bytes.
-        Text frames carry power control and status messages.
+        Upgrade to a WebSocket connection. Binary frames carry raw serial bytes
+        bidirectionally. Text frames carry JSON control and status messages.
+
+
+        Client-to-server control messages (text frames):
+
+        - `{"type": "power", "action": "on|off|cycle"}` — control hub port power
+
+        - `{"type": "set_uart", "baud_rate": 460800}` — reconfigure the serial
+          port. The server closes and reopens the port at the new baud rate.
+
+
+        Server-to-client status messages (text frames):
+
+        - `{"type": "status", "connected": true|false}` — serial bridge state
+
+        - `{"type": "uart_configured", "baud_rate": 460800}` — acknowledgment
+          after a successful UART reconfiguration
+
+        - `{"type": "error", "message": "..."}` — error during a control action
 components:
   securitySchemes:
     bearerAuth:

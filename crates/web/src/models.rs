@@ -125,16 +125,18 @@ pub struct PowerRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum SocketControlMessage {
     Power { action: PowerAction },
+    SetUart { baud_rate: u32 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
     Status { connected: bool },
     Error { message: String },
+    UartConfigured { baud_rate: u32 },
 }
 
 #[derive(Debug, Clone, Deserialize)]

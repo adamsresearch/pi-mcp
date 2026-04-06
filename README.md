@@ -1,26 +1,18 @@
 # Remote Pi
 
-Remote Pi is a multi-device lab host for USB-serial boards that can also
-switch upstream hub power per port. It provides:
+Remote Pi is a device reservation system supporting remote access, USB VBUS power control, and bidirectional UART streaming.
 
-- an `axum` web server with session and API-key auth
-- USB/device discovery and `uhubctl`-based hub power control
-- a Rust SDK and CLI
-- a Python client
-- integration tests around HTTP and WebSocket device access
+There are three parts to this project
+1. The web coordinator + SQLite DB
+2. The CLI
+3. The Rust & Python SDK
 
-## Workspace
+The web coordinator supports
+- Device discovery & registration
+- User management & API key creation
+- UI & programmatic reservation of HW
 
-```text
-crates/device   USB discovery, serial, power control, mock backend
-crates/web      Server, UI, DB, auth, routes, test server
-crates/sdk      Rust API client + WebSocket stream wrapper
-crates/cli      CLI built on the Rust SDK
-python/         Python package and pytest suite
-docs/api.yaml   OpenAPI description of the public API
-```
-
-## Running
+## Quickstart
 
 Start the production server:
 
@@ -37,12 +29,7 @@ Install host permissions once so the service does not need to run as `root`:
 sudo ./target/release/remote-pi-web setup
 ```
 
-For a mock-backed local server with one online device, useful for Python
-tests and manual experimentation:
-
-```bash
-cargo run -p remote-pi-web --bin test_server
-```
+You might need to logout/login on Linux for group changes to take effect.
 
 ## Deployment
 
@@ -57,13 +44,6 @@ Native binary service:
 3. Copy [remote-pi.service](/home/shetaye/projects/stanford/englerverse/remote-pi/deploy/systemd/remote-pi.service) to `/etc/systemd/system/remote-pi.service`
 4. Copy [remote-pi.env.example](/home/shetaye/projects/stanford/englerverse/remote-pi/deploy/systemd/remote-pi.env.example) to `/etc/remote-pi/remote-pi.env` and set a real `REMOTE_PI_ADMIN_PASSWORD`
 5. Run `systemctl daemon-reload && systemctl enable --now remote-pi.service`
-
-Container-managed service:
-
-1. Build the image: `docker build -t remote-pi-web:latest .`
-2. Copy [remote-pi-docker.service](/home/shetaye/projects/stanford/englerverse/remote-pi/deploy/systemd/remote-pi-docker.service) to `/etc/systemd/system/remote-pi-docker.service`
-3. Reuse `/etc/remote-pi/remote-pi.env`
-4. Run `systemctl daemon-reload && systemctl enable --now remote-pi-docker.service`
 
 The native unit runs as `root` by default because the service needs serial-device access plus permission to invoke `uhubctl` for hub-port power control. If you install the upstream `uhubctl` udev rules and grant tty access to a non-root service user, you can lower the unit privileges.
 
@@ -93,7 +73,27 @@ docker run --rm \
 
 The Docker example uses `--privileged` because the service needs both serial devices and USB hub control via `uhubctl`. If you want a narrower container profile, replace that with explicit `--device` rules for the tty and `/dev/bus/usb` nodes your lab host exposes.
 
-## Testing
+## Bootloading
+
+The SDK includes a bootloader that implements the unix side of the
+CS140E bootloader protocol. See more [here](https://github.com/dddrrreee/cs140e-26win/blob/main/labs/6-bootloader/BOOTLOADER.md)
+
+### CLI
+
+```bash
+remote-pi-cli bootload <device_id> path/to/hello.bin
+```
+
+The CLI reserves-then-connects automatically, runs the protocol, then
+enters echo mode so the loaded program's output appears on your terminal.
+
+## Caveats
+
+Remote Pi requires `uhubctl` support for your hub and host. Please see [their repo](https://github.com/mvp/uhubctl) for setup/support instructions.
+
+## Development
+
+### Testing
 
 Rust:
 
@@ -106,4 +106,15 @@ Python:
 ```bash
 cd python
 python -m pytest
+```
+
+### Repo Structure
+
+```text
+crates/device   USB discovery, serial, power control, mock backend
+crates/web      Server, UI, DB, auth, routes, test server
+crates/sdk      Rust API client + WebSocket stream wrapper
+crates/cli      CLI built on the Rust SDK
+python/         Python package and pytest suite
+docs/api.yaml   OpenAPI description of the public API
 ```
