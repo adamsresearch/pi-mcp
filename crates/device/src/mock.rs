@@ -10,6 +10,7 @@ use crate::{BoxedAsyncReadWrite, DeviceBackend, DeviceInfo, Error, PowerAction, 
 #[derive(Debug, Default)]
 struct MockState {
     devices: HashMap<String, DeviceInfo>,
+    known_devices: HashMap<String, DeviceInfo>,
     power_calls: Vec<(String, PowerAction)>,
 }
 
@@ -27,6 +28,7 @@ impl MockDeviceBackend {
 
         Self {
             state: Arc::new(RwLock::new(MockState {
+                known_devices: map.clone(),
                 devices: map,
                 power_calls: Vec::new(),
             })),
@@ -36,17 +38,23 @@ impl MockDeviceBackend {
     pub async fn set_devices(&self, devices: impl IntoIterator<Item = DeviceInfo>) {
         let mut state = self.state.write().await;
         state.devices.clear();
+        state.known_devices.clear();
         for device in devices {
-            state.devices.insert(device.device_key.clone(), device);
+            state
+                .devices
+                .insert(device.device_key.clone(), device.clone());
+            state
+                .known_devices
+                .insert(device.device_key.clone(), device);
         }
     }
 
     pub async fn insert_device(&self, device: DeviceInfo) {
-        self.state
-            .write()
-            .await
-            .devices
-            .insert(device.device_key.clone(), device);
+        let mut state = self.state.write().await;
+        state
+            .known_devices
+            .insert(device.device_key.clone(), device.clone());
+        state.devices.insert(device.device_key.clone(), device);
     }
 
     pub async fn remove_device(&self, device_key: &str) {
@@ -88,13 +96,13 @@ impl DeviceBackend for MockDeviceBackend {
         Ok(Box::new(client))
     }
 
-    async fn power_control(&self, device_key: &str, action: PowerAction) -> Result<()> {
+    async fn power_control(&self, info: DeviceInfo, action: PowerAction) -> Result<()> {
         let mut state = self.state.write().await;
-        if !state.devices.contains_key(device_key) {
-            return Err(Error::NotFound(device_key.to_string()));
+        if !state.known_devices.contains_key(&info.device_key) {
+            return Err(Error::NotFound(info.device_key.clone()));
         }
 
-        state.power_calls.push((device_key.to_string(), action));
+        state.power_calls.push((info.device_key, action));
         Ok(())
     }
 }

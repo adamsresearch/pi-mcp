@@ -21,7 +21,10 @@ async fn reconciliation_marks_online_offline_and_discovered() {
         .await
         .unwrap();
     assert_eq!(devices[0].id, online.id);
-    assert_eq!(devices[0].state, remote_pi_web::models::DeviceState::Offline);
+    assert_eq!(
+        devices[0].state,
+        remote_pi_web::models::DeviceState::Offline
+    );
 
     let discovered = app
         .client()

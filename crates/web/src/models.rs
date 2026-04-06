@@ -143,3 +143,8 @@ pub struct CreateUserForm {
     pub password: String,
     pub is_admin: Option<String>,
 }
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateUserRoleForm {
+    pub is_admin: String,
+}

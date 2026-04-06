@@ -10,8 +10,13 @@ use crate::error::{Result, SdkError};
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum ServerMessage {
-    Status { #[allow(dead_code)] connected: bool },
-    Error { message: String },
+    Status {
+        #[allow(dead_code)]
+        connected: bool,
+    },
+    Error {
+        message: String,
+    },
 }
 
 pub struct UartStream {

@@ -55,3 +55,75 @@ async fn reserve_rejects_offline_devices() {
         .unwrap();
     assert_eq!(reserve.status(), reqwest::StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn dashboard_release_route_refreshes_the_page() {
+    let app = TestApp::spawn().await;
+    let device = app
+        .add_and_register_device("serial:release-ui", Some("release-ui"))
+        .await;
+    app.reserve_device(device.id).await;
+
+    let response = app
+        .client()
+        .post(format!("{}/release/{}", app.base_url(), device.id))
+        .send()
+        .await
+        .unwrap();
+    assert!(response.status().is_success());
+
+    let body = response.text().await.unwrap();
+    assert!(body.contains("No active reservations."));
+
+    let reservations = app
+        .client()
+        .get(format!("{}/api/reservations", app.base_url()))
+        .send()
+        .await
+        .unwrap()
+        .json::<Vec<remote_pi_web::models::ReservationDto>>()
+        .await
+        .unwrap();
+    assert!(reservations.is_empty());
+}
+
+#[tokio::test]
+async fn detail_page_reserve_and_release_routes_refresh_the_page() {
+    let app = TestApp::spawn().await;
+    let device = app
+        .add_and_register_device("serial:detail-release", Some("detail-release"))
+        .await;
+
+    let reserve = app
+        .client()
+        .post(format!("{}/device/{}/reserve", app.base_url(), device.id))
+        .send()
+        .await
+        .unwrap();
+    assert!(reserve.status().is_success());
+    let reserve_body = reserve.text().await.unwrap();
+    assert!(reserve_body.contains(&format!("/device/{}/release", device.id)));
+    assert!(reserve_body.contains("window.sendPower=async action=>"));
+
+    let release = app
+        .client()
+        .post(format!("{}/device/{}/release", app.base_url(), device.id))
+        .send()
+        .await
+        .unwrap();
+    assert!(release.status().is_success());
+    let release_body = release.text().await.unwrap();
+    assert!(release_body.contains(&format!("/device/{}/reserve", device.id)));
+    assert!(!release_body.contains("window.sendPower=async action=>"));
+
+    let reservations = app
+        .client()
+        .get(format!("{}/api/reservations", app.base_url()))
+        .send()
+        .await
+        .unwrap()
+        .json::<Vec<remote_pi_web::models::ReservationDto>>()
+        .await
+        .unwrap();
+    assert!(reservations.is_empty());
+}

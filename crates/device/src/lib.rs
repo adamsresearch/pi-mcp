@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::RwLock;
+use tracing::debug;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -51,6 +52,7 @@ pub struct DeviceInfo {
     pub product: Option<String>,
     pub usb_path: String,
     pub tty_path: PathBuf,
+    pub hub_location: String,
     pub hub_devnode: String,
     pub hub_port: u16,
 }
@@ -59,13 +61,14 @@ pub struct DeviceInfo {
 pub trait DeviceBackend: Send + Sync + 'static {
     async fn scan(&self) -> Result<HashMap<String, DeviceInfo>>;
     async fn open_serial(&self, device_key: &str) -> Result<BoxedAsyncReadWrite>;
-    async fn power_control(&self, device_key: &str, action: PowerAction) -> Result<()>;
+    async fn power_control(&self, info: DeviceInfo, action: PowerAction) -> Result<()>;
 }
 
 #[derive(Clone)]
 pub struct DeviceManager {
     backend: Arc<dyn DeviceBackend>,
     devices: Arc<RwLock<HashMap<String, DeviceInfo>>>,
+    known_devices: Arc<RwLock<HashMap<String, DeviceInfo>>>,
 }
 
 impl DeviceManager {
@@ -73,12 +76,17 @@ impl DeviceManager {
         Self {
             backend,
             devices: Arc::new(RwLock::new(HashMap::new())),
+            known_devices: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
     pub async fn scan(&self) -> Result<HashMap<String, DeviceInfo>> {
         let scan = self.backend.scan().await?;
         *self.devices.write().await = scan.clone();
+        let mut known = self.known_devices.write().await;
+        for (device_key, info) in &scan {
+            known.insert(device_key.clone(), info.clone());
+        }
         Ok(scan)
     }
 
@@ -106,7 +114,24 @@ impl DeviceManager {
     }
 
     pub async fn power_control(&self, device_key: &str, action: PowerAction) -> Result<()> {
-        self.backend.power_control(device_key, action).await
+        if let Some(info) = self.devices.read().await.get(device_key).cloned() {
+            log_power_target("cached_scan", &info, action);
+            return self.backend.power_control(info, action).await;
+        }
+
+        if let Ok(scan) = self.scan().await {
+            if let Some(info) = scan.get(device_key).cloned() {
+                log_power_target("fresh_scan", &info, action);
+                return self.backend.power_control(info, action).await;
+            }
+        }
+
+        if let Some(info) = self.known_devices.read().await.get(device_key).cloned() {
+            log_power_target("last_known", &info, action);
+            return self.backend.power_control(info, action).await;
+        }
+
+        Err(Error::NotFound(device_key.to_string()))
     }
 }
 
@@ -166,37 +191,46 @@ impl DeviceBackend for SystemDeviceBackend {
         let info = self.device_info(device_key).await?;
         let tty_path = info.tty_path;
         let baud_rate = self.baud_rate;
+        debug!(
+            device_key,
+            tty_path = %tty_path.display(),
+            baud_rate,
+            "opening serial device"
+        );
         tokio::task::spawn_blocking(move || serial::open_serial(&tty_path, baud_rate))
             .await
             .map_err(|err| Error::Io(std::io::Error::new(std::io::ErrorKind::Other, err)))?
     }
 
-    async fn power_control(&self, device_key: &str, action: PowerAction) -> Result<()> {
-        let info = self.device_info(device_key).await?;
-        if action == PowerAction::Cycle {
-            let devnode = info.hub_devnode.clone();
-            let port = info.hub_port;
-            tokio::task::spawn_blocking(move || {
-                power::power_control(&devnode, port, PowerAction::Off)
-            })
-            .await
-            .map_err(|err| Error::Power(format!("task join error: {err}")))??;
-            tokio::time::sleep(power::POWER_CYCLE_DELAY).await;
-            let devnode = info.hub_devnode;
-            let port = info.hub_port;
-            tokio::task::spawn_blocking(move || {
-                power::power_control(&devnode, port, PowerAction::On)
-            })
+    async fn power_control(&self, info: DeviceInfo, action: PowerAction) -> Result<()> {
+        debug!(
+            device_key = %info.device_key,
+            hub_location = %info.hub_location,
+            hub_devnode = %info.hub_devnode,
+            hub_port = info.hub_port,
+            usb_path = %info.usb_path,
+            tty_path = %info.tty_path.display(),
+            ?action,
+            "issuing system power control"
+        );
+        let hub_location = info.hub_location;
+        let port = info.hub_port;
+        tokio::task::spawn_blocking(move || power::power_control(&hub_location, port, action))
             .await
             .map_err(|err| Error::Power(format!("task join error: {err}")))?
-        } else {
-            let devnode = info.hub_devnode;
-            let port = info.hub_port;
-            tokio::task::spawn_blocking(move || {
-                power::power_control(&devnode, port, action)
-            })
-            .await
-            .map_err(|err| Error::Power(format!("task join error: {err}")))?
-        }
     }
+}
+
+fn log_power_target(source: &'static str, info: &DeviceInfo, action: PowerAction) {
+    debug!(
+        source,
+        device_key = %info.device_key,
+        hub_location = %info.hub_location,
+        hub_devnode = %info.hub_devnode,
+        hub_port = info.hub_port,
+        usb_path = %info.usb_path,
+        tty_path = %info.tty_path.display(),
+        ?action,
+        "resolved device power target"
+    );
 }

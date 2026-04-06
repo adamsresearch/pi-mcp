@@ -1,9 +1,11 @@
+use std::collections::{BTreeMap, HashMap};
+
 use axum::extract::{Path, State};
 use axum::response::Redirect;
 use maud::{html, Markup, PreEscaped, DOCTYPE};
 
 use crate::auth::{UiAdminUser, UiUser};
-use crate::models::{DeviceDto, DeviceState, DiscoveredDeviceDto};
+use crate::models::{DeviceDto, DeviceState, DiscoveredDeviceDto, ReservationDto, UserDto};
 use crate::state::AppState;
 
 // ── Pages ──────────────────────────────────────────────────────────────────
@@ -100,11 +102,8 @@ pub async fn root(UiUser(user): UiUser, State(state): State<AppState>) -> Result
                                     td { a href=(format!("/device/{}", r.device_id)) { (r.device_id) } }
                                     td { (r.device_name.as_deref().unwrap_or("—")) }
                                     td {
-                                        form method="post" action=(format!("/api/release/{}", r.device_id))
-                                            style="display:inline"
-                                            hx-post=(format!("/api/release/{}", r.device_id))
-                                            hx-target="closest tr"
-                                            hx-swap="outerHTML" {
+                                        form method="post" action=(format!("/release/{}", r.device_id))
+                                            style="display:inline" {
                                             button type="submit" { "release" }
                                         }
                                     }
@@ -122,7 +121,7 @@ pub async fn devices_page(
     UiUser(user): UiUser,
     State(state): State<AppState>,
 ) -> Result<Markup, Redirect> {
-    let devices = render_devices_section(&state)
+    let devices = render_devices_section(&state, user.id)
         .await
         .map_err(|_| Redirect::to("/login"))?;
 
@@ -139,23 +138,82 @@ pub async fn devices_page(
                     hx-post="/devices/rescan"
                     hx-target="#device-section"
                     hx-swap="innerHTML"
+                    hx-indicator="#scan-status"
                 {
                     button type="submit" { "rescan" }
                 }
+                span id="scan-status" class="htmx-indicator muted status-indicator" { "scanning..." }
             }
             div id="device-section" {
                 (devices)
             }
+            (register_device_modal())
+            (inline_script(
+                "window.openRegisterModal=(deviceKey,label)=>{\
+                    const modal=document.getElementById('register-device-modal');\
+                    const form=document.getElementById('register-device-form');\
+                    const title=document.getElementById('register-device-title');\
+                    const key=document.getElementById('register-device-key');\
+                    const status=document.getElementById('register-device-status');\
+                    if(!modal||!form||!title||!key){return}\
+                    form.reset();\
+                    key.value=deviceKey;\
+                    title.textContent=label||deviceKey;\
+                    if(status)status.textContent='';\
+                    if(typeof modal.showModal==='function'){modal.showModal();}else{modal.setAttribute('open','open');}\
+                };\
+                window.closeRegisterModal=()=>{\
+                    const modal=document.getElementById('register-device-modal');\
+                    if(!modal){return}\
+                    if(typeof modal.close==='function'){modal.close();}else{modal.removeAttribute('open');}\
+                };\
+                document.addEventListener('submit',async event=>{\
+                    const form=event.target;\
+                    if(!(form instanceof HTMLFormElement)||form.id!=='register-device-form'){return}\
+                    event.preventDefault();\
+                    const status=document.getElementById('register-device-status');\
+                    if(status)status.textContent='registering...';\
+                    const response=await fetch('/devices/register',{method:'POST',body:new URLSearchParams(new FormData(form))});\
+                    const body=await response.text();\
+                    if(response.ok){\
+                        document.getElementById('device-section').innerHTML=body;\
+                        window.closeRegisterModal();\
+                        return;\
+                    }\
+                    let message='registration failed';\
+                    try{message=JSON.parse(body).error||message;}catch{if(body.trim())message=body.trim();}\
+                    if(status)status.textContent=message;\
+                });"
+            ))
         },
     ))
 }
 
-pub(crate) async fn render_devices_section(state: &AppState) -> crate::error::AppResult<Markup> {
+pub(crate) async fn render_devices_section(
+    state: &AppState,
+    current_user_id: i64,
+) -> crate::error::AppResult<Markup> {
     let reconcile = state.reconcile().await?;
-    Ok(devices_section(&reconcile.devices, &reconcile.discovered))
+    let reservations = state.list_reservations().await?;
+    Ok(devices_section(
+        &reconcile.devices,
+        &reconcile.discovered,
+        &reservations,
+        current_user_id,
+    ))
 }
 
-fn devices_section(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) -> Markup {
+fn devices_section(
+    devices: &[DeviceDto],
+    discovered: &[DiscoveredDeviceDto],
+    reservations: &[ReservationDto],
+    current_user_id: i64,
+) -> Markup {
+    let reservation_owners: HashMap<i64, i64> = reservations
+        .iter()
+        .map(|reservation| (reservation.device_id, reservation.user_id))
+        .collect();
+
     html! {
         section {
             h3 { "Registered" }
@@ -177,6 +235,8 @@ fn devices_section(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) ->
                     }
                     tbody {
                         @for device in devices {
+                            @let reserved_by = reservation_owners.get(&device.id).copied();
+                            @let reserved_by_me = reserved_by == Some(current_user_id);
                             tr {
                                 td { (state_dot(device.state)) }
                                 td { a href=(format!("/device/{}", device.id)) { (device.id) } }
@@ -191,7 +251,7 @@ fn devices_section(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) ->
                                 }
                                 td { code class="dim" { (device.tty_path.as_deref().unwrap_or("—")) } }
                                 td class="actions" {
-                                    @if device.state == DeviceState::Online {
+                                    @if device.state == DeviceState::Online && reserved_by.is_none() {
                                         form
                                             method="post"
                                             action=(format!("/devices/{}/reserve", device.id))
@@ -203,7 +263,30 @@ fn devices_section(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) ->
                                             button type="submit" { "reserve" }
                                         }
                                     }
-                                    @if device.state == DeviceState::Online || device.state == DeviceState::Offline {
+                                    @if let Some(owner_id) = reserved_by {
+                                        span class="reservation-note" {
+                                            @if owner_id == current_user_id {
+                                                "mine"
+                                            } @else {
+                                                "held"
+                                            }
+                                        }
+                                    }
+                                    @if reserved_by_me {
+                                        form
+                                            method="post"
+                                            action=(format!("/devices/{}/release", device.id))
+                                            class="inline-form"
+                                            hx-post=(format!("/devices/{}/release", device.id))
+                                            hx-target="#device-section"
+                                            hx-swap="innerHTML"
+                                        {
+                                            button type="submit" { "release" }
+                                        }
+                                    }
+                                    @if reserved_by.is_none()
+                                        && (device.state == DeviceState::Online
+                                            || device.state == DeviceState::Offline) {
                                         form
                                             method="post"
                                             action=(format!("/devices/{}/delete", device.id))
@@ -216,7 +299,7 @@ fn devices_section(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) ->
                                             button type="submit" { "unreg" }
                                         }
                                     }
-                                    @if device.state != DeviceState::Offline {
+                                    @if reserved_by_me {
                                         span class="power-group" {
                                             form
                                                 method="post"
@@ -229,27 +312,29 @@ fn devices_section(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) ->
                                                 input type="hidden" name="action" value="on";
                                                 button type="submit" title="Power On" { "▲" }
                                             }
-                                            form
-                                                method="post"
-                                                action=(format!("/devices/{}/power", device.id))
-                                                class="inline-form"
-                                                hx-post=(format!("/devices/{}/power", device.id))
-                                                hx-target="#device-section"
-                                                hx-swap="innerHTML"
-                                            {
-                                                input type="hidden" name="action" value="off";
-                                                button type="submit" title="Power Off" { "▼" }
-                                            }
-                                            form
-                                                method="post"
-                                                action=(format!("/devices/{}/power", device.id))
-                                                class="inline-form"
-                                                hx-post=(format!("/devices/{}/power", device.id))
-                                                hx-target="#device-section"
-                                                hx-swap="innerHTML"
-                                            {
-                                                input type="hidden" name="action" value="cycle";
-                                                button type="submit" title="Power Cycle" { "↻" }
+                                            @if device.state != DeviceState::Offline {
+                                                form
+                                                    method="post"
+                                                    action=(format!("/devices/{}/power", device.id))
+                                                    class="inline-form"
+                                                    hx-post=(format!("/devices/{}/power", device.id))
+                                                    hx-target="#device-section"
+                                                    hx-swap="innerHTML"
+                                                {
+                                                    input type="hidden" name="action" value="off";
+                                                    button type="submit" title="Power Off" { "▼" }
+                                                }
+                                                form
+                                                    method="post"
+                                                    action=(format!("/devices/{}/power", device.id))
+                                                    class="inline-form"
+                                                    hx-post=(format!("/devices/{}/power", device.id))
+                                                    hx-target="#device-section"
+                                                    hx-swap="innerHTML"
+                                                {
+                                                    input type="hidden" name="action" value="cycle";
+                                                    button type="submit" title="Power Cycle" { "↻" }
+                                                }
                                             }
                                         }
                                     }
@@ -259,6 +344,10 @@ fn devices_section(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) ->
                     }
                 }
             }
+        }
+        section {
+            h3 { "Scanned Tree" }
+            (scanned_tree(devices, discovered))
         }
         section {
             h3 { "Discovered (unregistered)" }
@@ -287,21 +376,207 @@ fn devices_section(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) ->
                                 td { code class="dim" { (&device.tty_path) } }
                                 td { code class="dim" { (&device.usb_path) } }
                                 td {
-                                    form
-                                        method="post"
-                                        action="/devices/register"
-                                        class="inline-form"
-                                        hx-post="/devices/register"
-                                        hx-target="#device-section"
-                                        hx-swap="innerHTML"
+                                    button
+                                        type="button"
+                                        data-key=(&device.device_key)
+                                        data-label=(register_modal_label(device))
+                                        onclick="openRegisterModal(this.dataset.key,this.dataset.label)"
                                     {
-                                        input type="hidden" name="device_key" value=(&device.device_key);
-                                        button type="submit" { "register" }
+                                        "register"
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct ScanTreeNode {
+    children: BTreeMap<u16, ScanTreeNode>,
+    leaves: Vec<ScannedLeaf>,
+}
+
+#[derive(Clone)]
+struct ScannedLeaf {
+    usb_path: String,
+    tty_path: String,
+    device_key: String,
+    label: String,
+    status: String,
+    device_id: Option<i64>,
+}
+
+fn scanned_tree(devices: &[DeviceDto], discovered: &[DiscoveredDeviceDto]) -> Markup {
+    let mut roots = BTreeMap::<u16, ScanTreeNode>::new();
+    let mut misc = Vec::new();
+
+    for device in devices {
+        let Some(usb_path) = device.usb_path.clone() else {
+            continue;
+        };
+        let leaf = ScannedLeaf {
+            usb_path,
+            tty_path: device.tty_path.clone().unwrap_or_else(|| "—".to_string()),
+            device_key: device.device_key.clone(),
+            label: device
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("device {}", device.id)),
+            status: format!("#{} {}", device.id, device.state),
+            device_id: Some(device.id),
+        };
+        insert_scan_leaf(&mut roots, &mut misc, leaf);
+    }
+
+    for device in discovered {
+        let leaf = ScannedLeaf {
+            usb_path: device.usb_path.clone(),
+            tty_path: device.tty_path.clone(),
+            device_key: device.device_key.clone(),
+            label: register_modal_label(device),
+            status: "unregistered".to_string(),
+            device_id: None,
+        };
+        insert_scan_leaf(&mut roots, &mut misc, leaf);
+    }
+
+    if roots.is_empty() && misc.is_empty() {
+        return html! {
+            p class="muted" { "No scanned devices right now." }
+        };
+    }
+
+    html! {
+        ul class="scan-tree" {
+            @for (bus, node) in &roots {
+                li {
+                    span class="scan-branch" { "bus " (bus) }
+                    (scan_tree_children(node))
+                }
+            }
+            @if !misc.is_empty() {
+                li {
+                    span class="scan-branch" { "other" }
+                    ul {
+                        @for leaf in &misc {
+                            (scan_tree_leaf(leaf))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn insert_scan_leaf(
+    roots: &mut BTreeMap<u16, ScanTreeNode>,
+    misc: &mut Vec<ScannedLeaf>,
+    leaf: ScannedLeaf,
+) {
+    let Some((bus, ports)) = parse_usb_path(&leaf.usb_path) else {
+        misc.push(leaf);
+        return;
+    };
+
+    let mut node = roots.entry(bus).or_default();
+    for port in ports {
+        node = node.children.entry(port).or_default();
+    }
+    node.leaves.push(leaf);
+}
+
+fn parse_usb_path(usb_path: &str) -> Option<(u16, Vec<u16>)> {
+    let (bus, ports) = usb_path.split_once('-')?;
+    let bus = bus.parse().ok()?;
+    let ports = ports
+        .split('.')
+        .map(|segment| segment.parse().ok())
+        .collect::<Option<Vec<u16>>>()?;
+    Some((bus, ports))
+}
+
+fn scan_tree_children(node: &ScanTreeNode) -> Markup {
+    html! {
+        ul {
+            @for (port, child) in &node.children {
+                li {
+                    span class="scan-branch" { "port " (port) }
+                    (scan_tree_children(child))
+                }
+            }
+            @for leaf in &node.leaves {
+                (scan_tree_leaf(leaf))
+            }
+        }
+    }
+}
+
+fn scan_tree_leaf(leaf: &ScannedLeaf) -> Markup {
+    html! {
+        li class="scan-leaf" title=(&leaf.device_key) {
+            @if let Some(id) = leaf.device_id {
+                a href=(format!("/device/{id}")) { (&leaf.label) }
+            } @else {
+                span { (&leaf.label) }
+            }
+            " "
+            span class="muted" { (&leaf.status) }
+            " "
+            code class="dim" { (&leaf.tty_path) }
+        }
+    }
+}
+
+fn register_modal_label(device: &DiscoveredDeviceDto) -> String {
+    let mut parts = Vec::new();
+    if let Some(manufacturer) = device.manufacturer.as_deref() {
+        parts.push(manufacturer.to_string());
+    }
+    if let Some(product) = device.product.as_deref() {
+        parts.push(product.to_string());
+    }
+    if let Some(serial) = device.usb_serial.as_deref() {
+        parts.push(serial.to_string());
+    }
+
+    if parts.is_empty() {
+        device.device_key.clone()
+    } else {
+        parts.join(" / ")
+    }
+}
+
+fn register_device_modal() -> Markup {
+    html! {
+        dialog id="register-device-modal" class="modal" {
+            form id="register-device-form" class="modal-form" {
+                h3 { "Register Device" }
+                p class="muted" {
+                    "Create a tracked device entry for "
+                    strong id="register-device-title" { "device" }
+                    "."
+                }
+                input type="hidden" name="device_key" id="register-device-key";
+                div class="field" {
+                    label for="register-device-name" { "name" }
+                    input type="text" name="name" id="register-device-name";
+                }
+                div class="field" {
+                    label for="register-device-tags" { "tags" }
+                    textarea
+                        name="tags_text"
+                        id="register-device-tags"
+                        rows="4"
+                        placeholder=("board=pi-1\nsite=rack-a") {}
+                }
+                div id="register-device-status" class="muted modal-status" {}
+                div class="modal-actions" {
+                    button type="button" onclick="closeRegisterModal()" { "cancel" }
+                    button type="submit" { "register" }
                 }
             }
         }
@@ -331,6 +606,15 @@ pub async fn keys(UiUser(user): UiUser, State(state): State<AppState>) -> Result
                 }
             }
             div id="key-flash" {}
+            (inline_script(
+                "window.copyFlash=async el=>{\
+                    const text=el.dataset.copy;\
+                    if(!text){return}\
+                    try{await navigator.clipboard.writeText(text);}catch{return}\
+                    const hint=el.querySelector('[data-copy-hint]');\
+                    if(hint){hint.textContent=' copied'}\
+                };"
+            ))
             ul id="keys-list" {
                 @for key in keys {
                     li {
@@ -385,12 +669,7 @@ pub async fn users(
             }
             ul id="users-list" {
                 @for existing in users {
-                    li {
-                        strong { (existing.username) }
-                        @if existing.is_admin {
-                            " (admin)"
-                        }
-                    }
+                    (user_list_item(&existing, user.id))
                 }
             }
         },
@@ -403,10 +682,19 @@ pub async fn device_console(
     Path(id): Path<i64>,
 ) -> Result<Markup, Redirect> {
     let device = state
-        .get_device(id)
+        .reconcile()
         .await
         .map_err(|_| Redirect::to("/login"))?
+        .devices
+        .into_iter()
+        .find(|device| device.id == id)
         .ok_or_else(|| Redirect::to("/devices"))?;
+    let reservations = state
+        .list_reservations()
+        .await
+        .map_err(|_| Redirect::to("/login"))?;
+    let reservation = reservations.iter().find(|entry| entry.device_id == id);
+    let reserved_by_me = reservation.map(|entry| entry.user_id) == Some(user.id);
 
     Ok(layout(
         &format!(
@@ -416,24 +704,109 @@ pub async fn device_console(
         nav(&user.username, user.is_admin),
         html! {
             h2 { (device.name.as_deref().unwrap_or(&format!("Device {}", device.id))) }
-            div class="console-controls" {
-                button onclick="sendPower('on')" { "▲ on" }
-                button onclick="sendPower('off')" { "▼ off" }
-                button onclick="sendPower('cycle')" { "↻ cycle" }
+            table class="detail-table" {
+                tbody {
+                    tr { td { "state" } td { (device.state) } }
+                    tr { td { "key" } td { code { (&device.device_key) } } }
+                    tr { td { "serial" } td { (device.usb_serial.as_deref().unwrap_or("—")) } }
+                    tr { td { "tty" } td { code class="dim" { (device.tty_path.as_deref().unwrap_or("—")) } } }
+                    tr { td { "usb path" } td { code class="dim" { (device.usb_path.as_deref().unwrap_or("—")) } } }
+                    tr {
+                        td { "tags" }
+                        td {
+                            @if device.tags.is_empty() {
+                                "—"
+                            } @else {
+                                @for (k, v) in &device.tags {
+                                    code class="tag" { (k) "=" (v) }
+                                    " "
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            div id="terminal" {}
-            script src="https://unpkg.com/xterm@5.5.0/lib/xterm.js" {}
-            link rel="stylesheet" href="https://unpkg.com/xterm@5.5.0/css/xterm.css";
-            (inline_script(format!(
-                "const term=new Terminal({{fontSize:13,fontFamily:'ui-monospace,monospace',theme:{{background:'#000000',foreground:'#ffffff'}}}});\
-                 term.open(document.getElementById('terminal'));\
-                 const p=location.protocol==='https:'?'wss:':'ws:';\
-                 const ws=new WebSocket(`${{p}}//${{location.host}}/api/devices/{id}/connect`);\
-                 ws.binaryType='arraybuffer';\
-                 ws.onmessage=e=>{{if(typeof e.data==='string'){{try{{const m=JSON.parse(e.data);if(m.type==='error')term.writeln('\\x1b[31m'+m.message+'\\x1b[0m');}}catch{{}}return}}term.write(new Uint8Array(e.data))}};\
-                 term.onData(d=>ws.send(new TextEncoder().encode(d)));\
-                 window.sendPower=a=>ws.send(JSON.stringify({{type:'power',action:a}}));"
-            )))
+            div class="console-controls" {
+                @if reservation.is_none() && device.state == DeviceState::Online {
+                    form method="post" action=(format!("/device/{id}/reserve")) {
+                        button type="submit" { "reserve" }
+                    }
+                }
+                @if reserved_by_me {
+                    form method="post" action=(format!("/device/{id}/release")) {
+                        button type="submit" { "release" }
+                    }
+                }
+            }
+            @if reserved_by_me {
+                div class="console-controls" {
+                    button onclick="sendPower('on')" { "▲ on" }
+                    @if device.state != DeviceState::Offline {
+                        button onclick="sendPower('off')" { "▼ off" }
+                        button onclick="sendPower('cycle')" { "↻ cycle" }
+                    }
+                }
+                div id="console-status" class="muted console-status" {}
+                (inline_script(format!(
+                    "window.sendPower=async action=>{{\
+                        const status=document.getElementById('console-status');\
+                        if(status)status.textContent='power '+action+'...';\
+                        try{{\
+                            const response=await fetch('/api/devices/{id}/power',{{\
+                                method:'POST',\
+                                headers:{{'Content-Type':'application/json'}},\
+                                body:JSON.stringify({{action}})\
+                            }});\
+                            if(!response.ok){{\
+                                let message='power '+action+' failed';\
+                                try{{const data=await response.json();message=data.error||message;}}catch{{}}\
+                                throw new Error(message);\
+                            }}\
+                            if(status)status.textContent='power '+action+' ok';\
+                        }}catch(error){{\
+                            const message=error instanceof Error?error.message:String(error);\
+                            if(status)status.textContent=message;\
+                            console.error('power request failed',message);\
+                        }}\
+                    }};"
+                )))
+                @if device.state == DeviceState::Offline {
+                    p class="muted" { "Device is offline. Power it on to bring the serial console back." }
+                } @else {
+                    div id="terminal" {}
+                    script src="https://cdnjs.cloudflare.com/ajax/libs/xterm/5.5.0/xterm.js" {}
+                    link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/xterm/5.5.0/xterm.css";
+                    (inline_script(format!(
+                        "const status=document.getElementById('console-status');\
+                         if(typeof Terminal==='undefined'){{\
+                            if(status)status.textContent='terminal UI failed to load';\
+                         }}else{{\
+                         const term=new Terminal({{fontSize:13,fontFamily:'ui-monospace,monospace',theme:{{background:'#000000',foreground:'#ffffff'}}}});\
+                         term.open(document.getElementById('terminal'));\
+                         const p=location.protocol==='https:'?'wss:':'ws:';\
+                         const ws=new WebSocket(`${{p}}//${{location.host}}/api/devices/{id}/connect`);\
+                         ws.binaryType='arraybuffer';\
+                         ws.onmessage=e=>{{if(typeof e.data==='string'){{try{{const m=JSON.parse(e.data);if(m.type==='error')term.writeln('\\x1b[31m'+m.message+'\\x1b[0m');}}catch{{}}return}}term.write(new Uint8Array(e.data))}};\
+                         ws.onerror=()=>{{if(status)status.textContent='serial websocket error';}};\
+                         term.onData(d=>ws.send(new TextEncoder().encode(d)));\
+                         }}"
+                    )))
+                }
+            } @else if let Some(reservation) = reservation {
+                p class="muted" {
+                    "Reserved by "
+                    (reservation.username.as_str())
+                    ". Reserve ownership is required for terminal and power controls."
+                }
+            } @else {
+                p class="muted" {
+                    @if device.state == DeviceState::Online {
+                        "Reserve this device to access terminal and power controls."
+                    } @else {
+                        "This device is offline right now."
+                    }
+                }
+            }
         },
     ))
 }
@@ -491,6 +864,40 @@ fn nav(username: &str, is_admin: bool) -> Markup {
     }
 }
 
+pub(crate) fn user_list_item(user: &UserDto, current_user_id: i64) -> Markup {
+    html! {
+        li {
+            strong { (user.username) }
+            @if user.is_admin {
+                " (admin)"
+            }
+            @if user.id != current_user_id {
+                " "
+                form
+                    method="post"
+                    action=(format!("/users/{}/role", user.id))
+                    class="inline-form"
+                    hx-post=(format!("/users/{}/role", user.id))
+                    hx-target="closest li"
+                    hx-swap="outerHTML"
+                {
+                    input
+                        type="hidden"
+                        name="is_admin"
+                        value=(if user.is_admin { "false" } else { "true" });
+                    button type="submit" {
+                        @if user.is_admin {
+                            "demote"
+                        } @else {
+                            "promote"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn state_dot(state: DeviceState) -> &'static str {
     match state {
         DeviceState::Online => "●",
@@ -543,6 +950,7 @@ a:visited { color: var(--link-visited) }
 a:hover { text-decoration: underline }
 h2,h3 { font-size: 1rem; font-weight: 600; margin: 1rem 0 0.25rem; border-bottom: 1px solid var(--border); padding-bottom: 0.15rem }
 p.muted { color: var(--fg-dim); font-style: italic; margin: 0.25rem 0 }
+.muted { color: var(--fg-dim) }
 nav {
   display: flex; justify-content: space-between; align-items: center;
   border-bottom: 1px solid var(--border); padding: 0.35rem 0; margin-bottom: 0.5rem;
@@ -566,16 +974,19 @@ button, input[type=submit] {
   padding: 0.15rem 0.5rem; cursor: pointer;
 }
 button:hover, input[type=submit]:hover { background: var(--border); color: var(--bg) }
-input[type=text], input[type=password] {
+input[type=text], input[type=password], textarea {
   font-family: inherit; font-size: 0.9rem;
   background: var(--bg); color: var(--fg); border: 1px solid var(--border);
   padding: 0.15rem 0.3rem;
 }
+textarea { width: 100%; resize: vertical }
 .field { margin: 0.35rem 0 }
 .field label { display: block; color: var(--fg-dim); font-size: 0.85rem }
 .field-row { display: flex; align-items: center; gap: 0.5rem; margin: 0.35rem 0 }
 .field-row label { color: var(--fg-dim) }
 .inline-form { display: inline }
+.htmx-indicator { display: none }
+.htmx-request.htmx-indicator { display: inline }
 .login-shell { min-height: min(70vh, 32rem); display: grid; place-items: center }
 .login-box { width: min(100%, 20rem); }
 .login-box h1 { font-size: 1.2rem; margin-bottom: 1rem; text-align: center }
@@ -584,14 +995,29 @@ input[type=text], input[type=password] {
 .login-box button { width: 100%; margin-top: 0.5rem }
 #login-status { color: var(--red); margin-top: 0.5rem }
 .flash { background: var(--bg-flash); padding: 0.3rem 0.5rem; margin: 0.5rem 0; border: 1px solid var(--accent); font-size: 0.85rem; word-break: break-all }
+.flash-copy { cursor: pointer }
+.flash-copy:focus { outline: 1px solid var(--accent) }
 ul { list-style: none; margin: 0.25rem 0 }
 li { padding: 0.1rem 0 }
 li + li { border-top: 1px solid var(--bg-alt) }
 .stats table { max-width: 16rem }
+.detail-table { max-width: 42rem }
+.detail-table td:first-child { width: 6rem; color: var(--fg-dim) }
 .console-controls { display: flex; gap: 0.5rem; margin: 0.5rem 0 }
+.console-status { min-height: 1.2rem; margin: 0.25rem 0 }
 #terminal { margin: 0.5rem 0; min-height: 400px }
 .power-group { display: inline-flex; gap: 0.15rem }
 .power-group button { padding: 0.1rem 0.25rem; font-size: 0.8rem }
+.reservation-note, .status-indicator { color: var(--fg-dim); margin-right: 0.35rem }
+.scan-tree ul { margin-left: 1rem }
+.scan-tree li { border: none; padding: 0.1rem 0 }
+.scan-branch { color: var(--fg-dim) }
+.scan-leaf { display: flex; gap: 0.4rem; align-items: baseline; flex-wrap: wrap }
+.modal { width: min(32rem, calc(100vw - 2rem)); margin: auto; border: 1px solid var(--border); background: var(--bg); color: var(--fg); padding: 0; }
+.modal::backdrop { background: rgba(0, 0, 0, 0.45) }
+.modal-form { padding: 1rem }
+.modal-status { min-height: 1.2rem; margin-top: 0.5rem }
+.modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 0.75rem }
 ";
 
 #[cfg(test)]

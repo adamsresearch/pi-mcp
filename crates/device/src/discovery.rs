@@ -8,6 +8,7 @@ use crate::{power, DeviceInfo, Error, Result};
 
 pub fn scan_sysfs(sysfs_root: &Path, dev_root: &Path) -> Result<HashMap<String, DeviceInfo>> {
     let mut devices = HashMap::new();
+    let mut supported_hubs = HashMap::new();
 
     if !sysfs_root.exists() {
         return Ok(devices);
@@ -30,16 +31,26 @@ pub fn scan_sysfs(sysfs_root: &Path, dev_root: &Path) -> Result<HashMap<String, 
             None => continue,
         };
 
-        let (hub_devnode, hub_port) = match find_controllable_hub(sysfs_root, &usb_path)? {
-            Some(value) => value,
-            None => continue,
-        };
+        let (hub_location, hub_devnode, hub_port) =
+            match find_controllable_hub(sysfs_root, &usb_path, &mut supported_hubs)? {
+                Some(value) => value,
+                None => continue,
+            };
 
         let usb_serial = read_optional_string(path.join("serial"))?;
         let manufacturer = read_optional_string(path.join("manufacturer"))?;
         let product = read_optional_string(path.join("product"))?;
         let device_key = build_device_key(&usb_path, usb_serial.as_deref());
         let tty_path = dev_root.join(tty_name);
+        debug!(
+            device_key = %device_key,
+            usb_path = %usb_path,
+            tty_path = %tty_path.display(),
+            hub_location = %hub_location,
+            hub_devnode = %hub_devnode,
+            hub_port,
+            "discovered controllable serial device"
+        );
 
         devices.insert(
             device_key.clone(),
@@ -50,6 +61,7 @@ pub fn scan_sysfs(sysfs_root: &Path, dev_root: &Path) -> Result<HashMap<String, 
                 product,
                 usb_path,
                 tty_path,
+                hub_location,
                 hub_devnode,
                 hub_port,
             },
@@ -164,12 +176,16 @@ fn read_first_tty_entry(path: &Path) -> Result<Option<String>> {
     Ok(None)
 }
 
-fn find_controllable_hub(sysfs_root: &Path, usb_path: &str) -> Result<Option<(String, u16)>> {
-    let Some((hub_path, hub_port)) = immediate_parent_hub(usb_path)? else {
+fn find_controllable_hub(
+    sysfs_root: &Path,
+    usb_path: &str,
+    supported_hubs: &mut HashMap<String, bool>,
+) -> Result<Option<(String, String, u16)>> {
+    let Some((hub_sysfs_path, hub_location, hub_port)) = immediate_parent_hub(usb_path)? else {
         return Ok(None);
     };
 
-    let hub_dir = sysfs_root.join(&hub_path);
+    let hub_dir = sysfs_root.join(&hub_sysfs_path);
     if !hub_dir.is_dir() {
         return Ok(None);
     }
@@ -178,14 +194,22 @@ fn find_controllable_hub(sysfs_root: &Path, usb_path: &str) -> Result<Option<(St
         return Ok(None);
     };
 
-    if !supports_per_port_power(&hub_dir, &hub_devnode)? {
+    let supported = match supported_hubs.get(&hub_location) {
+        Some(supported) => *supported,
+        None => {
+            let supported = supports_per_port_power(&hub_dir, &hub_location)?;
+            supported_hubs.insert(hub_location.clone(), supported);
+            supported
+        }
+    };
+    if !supported {
         return Ok(None);
     }
 
-    Ok(Some((hub_devnode, hub_port)))
+    Ok(Some((hub_location, hub_devnode, hub_port)))
 }
 
-fn immediate_parent_hub(usb_path: &str) -> Result<Option<(String, u16)>> {
+fn immediate_parent_hub(usb_path: &str) -> Result<Option<(String, String, u16)>> {
     let Some((bus, ports)) = usb_path.split_once('-') else {
         return Ok(None);
     };
@@ -198,27 +222,28 @@ fn immediate_parent_hub(usb_path: &str) -> Result<Option<(String, u16)>> {
         .parse::<u16>()
         .map_err(|err| Error::Discovery(format!("invalid downstream port in {usb_path}: {err}")))?;
 
-    let hub_path = if segments.len() == 1 {
-        format!("usb{bus}")
+    let (hub_sysfs_path, hub_location) = if segments.len() == 1 {
+        (format!("usb{bus}"), bus.to_string())
     } else {
-        format!("{bus}-{}", segments[..segments.len() - 1].join("."))
+        let location = format!("{bus}-{}", segments[..segments.len() - 1].join("."));
+        (location.clone(), location)
     };
 
-    Ok(Some((hub_path, port)))
+    Ok(Some((hub_sysfs_path, hub_location, port)))
 }
 
-fn supports_per_port_power(path: &Path, hub_devnode: &str) -> Result<bool> {
+fn supports_per_port_power(path: &Path, hub_location: &str) -> Result<bool> {
     if let Some(marker) = read_optional_string(path.join("power_switchable"))? {
         return Ok(matches!(marker.as_str(), "1" | "true" | "yes"));
     }
 
-    match power::supports_per_port_power(hub_devnode) {
+    match power::supports_per_port_power(hub_location) {
         Ok(value) => Ok(value),
         Err(err) => {
             debug!(
-                hub_devnode,
+                hub_location,
                 error = %err,
-                "unable to verify per-port power switching for hub"
+                "unable to verify uhubctl support for hub"
             );
             Ok(false)
         }

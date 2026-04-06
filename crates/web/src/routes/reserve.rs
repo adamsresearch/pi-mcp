@@ -1,5 +1,6 @@
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::Redirect;
 use axum::Json;
 use maud::Markup;
 
@@ -22,6 +23,7 @@ pub async fn reserve_device_via_ui(
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> AppResult<Markup> {
+    let user_id = user.id;
     reserve_device_impl(
         &state,
         user,
@@ -31,7 +33,51 @@ pub async fn reserve_device_via_ui(
         },
     )
     .await?;
-    ui::render_devices_section(&state).await
+    ui::render_devices_section(&state, user_id).await
+}
+
+pub async fn release_device_via_ui(
+    SessionUser(user): SessionUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Redirect> {
+    state.release_reservation(id, user.id)?;
+    Ok(Redirect::to("/"))
+}
+
+pub async fn release_device_via_devices_ui(
+    SessionUser(user): SessionUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Markup> {
+    state.release_reservation(id, user.id)?;
+    ui::render_devices_section(&state, user.id).await
+}
+
+pub async fn reserve_device_via_detail_ui(
+    SessionUser(user): SessionUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Redirect> {
+    reserve_device_impl(
+        &state,
+        user,
+        ReserveRequest {
+            device_id: Some(id),
+            tags: None,
+        },
+    )
+    .await?;
+    Ok(Redirect::to(&format!("/device/{id}")))
+}
+
+pub async fn release_device_via_detail_ui(
+    SessionUser(user): SessionUser,
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> AppResult<Redirect> {
+    state.release_reservation(id, user.id)?;
+    Ok(Redirect::to(&format!("/device/{id}")))
 }
 
 async fn reserve_device_impl(

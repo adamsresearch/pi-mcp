@@ -20,11 +20,25 @@ pub fn router(state: AppState) -> Router {
         .route("/devices/register", post(devices::register_device_via_ui))
         .route("/devices/:id/delete", post(devices::delete_device_via_ui))
         .route("/devices/:id/reserve", post(reserve::reserve_device_via_ui))
+        .route(
+            "/devices/:id/release",
+            post(reserve::release_device_via_devices_ui),
+        )
         .route("/devices/:id/power", post(connect::power_device_via_ui))
+        .route(
+            "/device/:id/reserve",
+            post(reserve::reserve_device_via_detail_ui),
+        )
+        .route(
+            "/device/:id/release",
+            post(reserve::release_device_via_detail_ui),
+        )
         .route("/device/:id", get(ui::device_console))
+        .route("/release/:id", post(reserve::release_device_via_ui))
         .route("/keys", get(ui::keys).post(keys::create_key_via_ui))
         .route("/keys/:id/delete", post(keys::delete_key_via_ui))
         .route("/users", get(ui::users).post(users::create_user_via_ui))
+        .route("/users/:id/role", post(users::set_user_role_via_ui))
         .nest(
             "/api",
             Router::new()

@@ -35,6 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         product: Some("Python Fixture Board".to_string()),
         usb_path: "test-usb-1".to_string(),
         tty_path: std::path::PathBuf::from("/dev/ttyPY0"),
+        hub_location: "1-1".to_string(),
         hub_devnode: "/dev/bus/usb/001/002".to_string(),
         hub_port: 2,
     };

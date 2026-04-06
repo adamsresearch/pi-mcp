@@ -63,9 +63,18 @@ pub async fn create_key_via_ui(
             }
         }
         div id="key-flash" hx-swap-oob="true" {
-            div class="flash" {
+            div
+                class="flash flash-copy"
+                role="button"
+                tabindex="0"
+                title="Click to copy"
+                data-copy=(&raw_key)
+                onclick="copyFlash(this)"
+                onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();copyFlash(this)}"
+            {
                 "Key created (copy now, it won't be shown again): "
                 code { (raw_key) }
+                span class="muted" data-copy-hint="" { " click to copy" }
             }
         }
     })

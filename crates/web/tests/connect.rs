@@ -58,3 +58,27 @@ async fn websocket_requires_reservation() {
     let result = tokio_tungstenite::connect_async(url).await;
     assert!(result.is_err());
 }
+
+#[tokio::test]
+async fn console_page_power_controls_do_not_depend_on_terminal_init() {
+    let app = TestApp::spawn().await;
+    let device = app
+        .add_and_register_device("serial:console-ui", Some("console-ui"))
+        .await;
+    app.reserve_device(device.id).await;
+
+    let page = app
+        .client()
+        .get(format!("{}/device/{}", app.base_url(), device.id))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+
+    let send_power_idx = page.find("window.sendPower=async action=>").unwrap();
+    let terminal_idx = page.find("const term=new Terminal").unwrap();
+    assert!(send_power_idx < terminal_idx);
+    assert!(page.contains(&format!("fetch('/api/devices/{}/power'", device.id)));
+}

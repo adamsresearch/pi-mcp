@@ -183,4 +183,3 @@ fn load_config_file() -> Option<FileConfig> {
     let raw = std::fs::read_to_string(path).ok()?;
     toml::from_str(&raw).ok()
 }
-

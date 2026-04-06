@@ -1,0 +1,21 @@
+AjIRt8t3ALVB4mavY0JaWqE9
+
+UI should be "TUI-inspired" and modus operandi/vivendi depending on sys pref
+minimal whitespace, highly efficient (read: information dense) typography & layout!
+keys should *only* be creatable via UI
+device page should have a "rescan" button
+device page should display full USB tree in a discovery section (ideally, depending on performance) and a table for all devices (unregistered but online, online & registered, and registered & offiline cards) with filtering options
+device page should support device registry & unregistry, display reservation status, and support device power control
+unauthenticated UI -> redirect to login page, not blow up & send raw JSON
+OS interactions should be isolated on their own thread so they don't block the Tokio executor
+
+weird layout on the login page (user/pass not centered)
+hitting rescan causes some error state that turns the whole devices page into a `[]`
+clicking register on the discovered device does nothing
+clicking create on the API keys form triggers an error: (2026-04-05T21:12:16.324661Z ERROR request{method=POST uri=/keys version=HTTP/1.1}: tower_http::trace::on_failure: response failed classification=Status code: 500 Internal Server Error latency=16 ms)
+
+power up/down doesn't work!
+click to copy on the key created message
+ability to promote/demote post-hoc
+release button on homepage doesn't refresh page
+scan should have some kind of progress/status indicator

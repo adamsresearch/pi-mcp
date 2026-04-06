@@ -4,6 +4,7 @@ use axum::extract::{Form, Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use maud::Markup;
+use serde::Deserialize;
 
 use crate::auth::{CurrentUser, SessionUser};
 use crate::error::{AppError, AppResult};
@@ -12,6 +13,13 @@ use crate::models::{
 };
 use crate::routes::ui;
 use crate::state::AppState;
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct RegisterDeviceForm {
+    device_key: String,
+    name: Option<String>,
+    tags_text: Option<String>,
+}
 
 pub async fn list_devices(
     CurrentUser(_user): CurrentUser,
@@ -60,13 +68,14 @@ pub async fn register_device(
     Ok(Json(register_device_impl(&state, request).await?))
 }
 
-pub async fn register_device_via_ui(
-    SessionUser(_user): SessionUser,
+pub(crate) async fn register_device_via_ui(
+    SessionUser(user): SessionUser,
     State(state): State<AppState>,
-    Form(request): Form<RegisterDeviceRequest>,
+    Form(form): Form<RegisterDeviceForm>,
 ) -> AppResult<Markup> {
+    let request = register_request_from_form(form)?;
     register_device_impl(&state, request).await?;
-    ui::render_devices_section(&state).await
+    ui::render_devices_section(&state, user.id).await
 }
 
 async fn register_device_impl(
@@ -115,6 +124,59 @@ async fn register_device_impl(
     })
 }
 
+fn register_request_from_form(form: RegisterDeviceForm) -> AppResult<RegisterDeviceRequest> {
+    Ok(RegisterDeviceRequest {
+        device_key: form.device_key,
+        name: optional_trimmed(form.name),
+        tags: parse_tags_text(form.tags_text)?,
+    })
+}
+
+fn optional_trimmed(value: Option<String>) -> Option<String> {
+    value.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
+}
+
+fn parse_tags_text(value: Option<String>) -> AppResult<Option<HashMap<String, String>>> {
+    let Some(value) = optional_trimmed(value) else {
+        return Ok(None);
+    };
+
+    let mut tags = HashMap::new();
+    for entry in value.split(['\n', ',']) {
+        let entry = entry.trim();
+        if entry.is_empty() {
+            continue;
+        }
+
+        let Some((key, val)) = entry.split_once('=') else {
+            return Err(AppError::BadRequest(
+                "tags must use key=value pairs separated by commas or newlines".to_string(),
+            ));
+        };
+        let key = key.trim();
+        let val = val.trim();
+        if key.is_empty() || val.is_empty() {
+            return Err(AppError::BadRequest(
+                "tags must use non-empty key=value pairs".to_string(),
+            ));
+        }
+        tags.insert(key.to_string(), val.to_string());
+    }
+
+    if tags.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(tags))
+    }
+}
+
 pub async fn update_device(
     CurrentUser(_user): CurrentUser,
     State(state): State<AppState>,
@@ -159,12 +221,12 @@ pub async fn delete_device(
 }
 
 pub async fn delete_device_via_ui(
-    SessionUser(_user): SessionUser,
+    SessionUser(user): SessionUser,
     State(state): State<AppState>,
     Path(id): Path<i64>,
 ) -> AppResult<Markup> {
     delete_device_impl(&state, id).await?;
-    ui::render_devices_section(&state).await
+    ui::render_devices_section(&state, user.id).await
 }
 
 async fn delete_device_impl(state: &AppState, id: i64) -> AppResult<StatusCode> {
@@ -188,8 +250,8 @@ pub async fn rescan_devices(
 }
 
 pub async fn rescan_devices_via_ui(
-    SessionUser(_user): SessionUser,
+    SessionUser(user): SessionUser,
     State(state): State<AppState>,
 ) -> AppResult<Markup> {
-    ui::render_devices_section(&state).await
+    ui::render_devices_section(&state, user.id).await
 }

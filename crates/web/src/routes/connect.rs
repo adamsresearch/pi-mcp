@@ -6,6 +6,7 @@ use futures_util::{SinkExt, StreamExt};
 use maud::Markup;
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tracing::debug;
 
 use crate::auth::{CurrentUser, SessionUser};
 use crate::error::{AppError, AppResult};
@@ -34,7 +35,7 @@ pub async fn power_device_via_ui(
     Form(request): Form<PowerRequest>,
 ) -> AppResult<Markup> {
     power_device_impl(&state, user.id, id, request).await?;
-    ui::render_devices_section(&state).await
+    ui::render_devices_section(&state, user.id).await
 }
 
 async fn power_device_impl(
@@ -48,6 +49,13 @@ async fn power_device_impl(
         .await?
         .ok_or_else(|| AppError::NotFound("device".to_string()))?;
     state.ensure_reservation_owner(id, user_id).await?;
+    debug!(
+        user_id,
+        device_id = id,
+        device_key = %device.device_key,
+        action = ?request.action,
+        "received power request"
+    );
     state.power_device(&device.device_key, request.action).await
 }
 
@@ -80,8 +88,12 @@ pub async fn ws_connect(
 async fn handle_socket(socket: WebSocket, state: AppState, device_key: String) {
     let (mut sender, mut receiver) = socket.split();
     let serial = match state.device_manager.open_serial(&device_key).await {
-        Ok(serial) => serial,
+        Ok(serial) => {
+            debug!(device_key = %device_key, "serial bridge opened");
+            serial
+        }
         Err(err) => {
+            debug!(device_key = %device_key, error = %err, "failed to open serial bridge");
             let _ = send_message(
                 &mut sender,
                 &ServerMessage::Error {
@@ -101,13 +113,24 @@ async fn handle_socket(socket: WebSocket, state: AppState, device_key: String) {
         tokio::select! {
             serial_result = serial_reader.read(&mut buffer) => {
                 match serial_result {
-                    Ok(0) => break,
+                    Ok(0) => {
+                        debug!(device_key = %device_key, "serial device returned EOF");
+                        break;
+                    }
                     Ok(read) => {
+                        debug!(
+                            device_key = %device_key,
+                            byte_count = read,
+                            payload = ?&buffer[..read],
+                            "read bytes from serial device"
+                        );
                         if sender.send(Message::Binary(buffer[..read].to_vec())).await.is_err() {
+                            debug!(device_key = %device_key, "failed to forward serial bytes to websocket");
                             break;
                         }
                     }
                     Err(err) => {
+                        debug!(device_key = %device_key, error = %err, "failed reading from serial device");
                         let _ = send_message(&mut sender, &ServerMessage::Error { message: err.to_string() }).await;
                         break;
                     }
@@ -116,18 +139,35 @@ async fn handle_socket(socket: WebSocket, state: AppState, device_key: String) {
             ws_message = receiver.next() => {
                 match ws_message {
                     Some(Ok(Message::Binary(data))) => {
-                        if serial_writer.write_all(&data).await.is_err() {
+                        debug!(
+                            device_key = %device_key,
+                            byte_count = data.len(),
+                            payload = ?data,
+                            "writing websocket bytes to serial device"
+                        );
+                        if let Err(err) = serial_writer.write_all(&data).await {
+                            debug!(device_key = %device_key, error = %err, "failed writing websocket bytes to serial device");
                             break;
                         }
                     }
                     Some(Ok(Message::Text(text))) => {
+                        debug!(device_key = %device_key, control_message = %text, "received websocket control message");
                         if let Err(message) = handle_text_message(&state, &device_key, &text).await {
+                            debug!(device_key = %device_key, error = %message, "websocket control message failed");
                             let _ = send_message(&mut sender, &ServerMessage::Error { message }).await;
                         }
                     }
-                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(Message::Close(_))) => {
+                        debug!(device_key = %device_key, "websocket closed by client");
+                        break;
+                    }
+                    None => {
+                        debug!(device_key = %device_key, "websocket stream ended");
+                        break;
+                    }
                     Some(Ok(_)) => {}
                     Some(Err(err)) => {
+                        debug!(device_key = %device_key, error = %err, "websocket receive failed");
                         let _ = send_message(&mut sender, &ServerMessage::Error { message: err.to_string() }).await;
                         break;
                     }
@@ -137,12 +177,14 @@ async fn handle_socket(socket: WebSocket, state: AppState, device_key: String) {
     }
 
     let _ = send_message(&mut sender, &ServerMessage::Status { connected: false }).await;
+    debug!(device_key = %device_key, "serial bridge closed");
 }
 
 async fn handle_text_message(state: &AppState, device_key: &str, text: &str) -> Result<(), String> {
     let message: SocketControlMessage =
         serde_json::from_str(text).map_err(|err| format!("invalid control message: {err}"))?;
     let SocketControlMessage::Power { action } = message;
+    debug!(device_key, ?action, "issuing websocket power action");
     state
         .power_device(device_key, action)
         .await

@@ -18,5 +18,7 @@ async fn api_keys_can_be_created_via_ui() {
     let body = response.text().await.unwrap();
     assert!(body.contains("ui-key"));
     assert!(body.contains("Key created"));
+    assert!(body.contains("click to copy"));
+    assert!(body.contains("data-copy="));
     assert!(body.contains("hx-swap-oob=\"true\""));
 }

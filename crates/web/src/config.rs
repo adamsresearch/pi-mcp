@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
-use clap::Parser;
+use clap::Args;
 
-#[derive(Debug, Clone, Parser)]
+#[derive(Debug, Clone, Args)]
 #[command(name = "remote-pi-web")]
 pub struct ServerConfig {
     #[arg(long, env = "REMOTE_PI_BIND", default_value = "127.0.0.1:3000")]

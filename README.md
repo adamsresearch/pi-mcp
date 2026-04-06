@@ -4,7 +4,7 @@ Remote Pi is a multi-device lab host for USB-serial boards that can also
 switch upstream hub power per port. It provides:
 
 - an `axum` web server with session and API-key auth
-- USB/device discovery and power control abstractions
+- USB/device discovery and `uhubctl`-based hub power control
 - a Rust SDK and CLI
 - a Python client
 - integration tests around HTTP and WebSocket device access
@@ -26,6 +26,15 @@ Start the production server:
 
 ```bash
 cargo run -p remote-pi-web -- --admin-password changeme
+```
+
+This server expects `uhubctl` to be installed on the host. Only hubs that
+`uhubctl` detects as supported smart hubs are supported for power control.
+
+Install host permissions once so the service does not need to run as `root`:
+
+```bash
+sudo ./target/release/remote-pi-web setup
 ```
 
 For a mock-backed local server with one online device, useful for Python
@@ -56,7 +65,7 @@ Container-managed service:
 3. Reuse `/etc/remote-pi/remote-pi.env`
 4. Run `systemctl daemon-reload && systemctl enable --now remote-pi-docker.service`
 
-The native unit runs as `root` by default because the service needs direct access to `/dev/tty*` and `/dev/bus/usb/*/*` for serial I/O and hub-port power control. If your host already grants those device nodes to a non-root service user, you can lower the unit privileges.
+The native unit runs as `root` by default because the service needs serial-device access plus permission to invoke `uhubctl` for hub-port power control. If you install the upstream `uhubctl` udev rules and grant tty access to a non-root service user, you can lower the unit privileges.
 
 ### Docker
 
@@ -82,7 +91,7 @@ docker run --rm \
   remote-pi-web:latest
 ```
 
-The Docker example uses `--privileged` because the service needs both serial devices and USB hub control. If you want a narrower container profile, replace that with explicit `--device` rules for the tty and `/dev/bus/usb` nodes your lab host exposes.
+The Docker example uses `--privileged` because the service needs both serial devices and USB hub control via `uhubctl`. If you want a narrower container profile, replace that with explicit `--device` rules for the tty and `/dev/bus/usb` nodes your lab host exposes.
 
 ## Testing
 

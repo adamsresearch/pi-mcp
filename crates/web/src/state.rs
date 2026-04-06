@@ -11,7 +11,7 @@ const SESSION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Debug, Clone)]
 struct Session {
-    user: AuthUser,
+    user_id: i64,
     created_at: Instant,
 }
 
@@ -80,7 +80,7 @@ impl AppState {
         self.sessions.insert(
             token,
             Session {
-                user,
+                user_id: user.id,
                 created_at: Instant::now(),
             },
         );
@@ -90,14 +90,30 @@ impl AppState {
         self.sessions.remove(token);
     }
 
-    pub fn session_user(&self, token: &str) -> Option<AuthUser> {
-        let entry = self.sessions.get(token)?;
-        if entry.created_at.elapsed() > SESSION_TTL {
-            drop(entry);
-            self.sessions.remove(token);
-            return None;
-        }
-        Some(entry.user.clone())
+    pub async fn session_user(&self, token: &str) -> Option<AuthUser> {
+        let user_id = match self.sessions.get(token) {
+            Some(entry) if entry.created_at.elapsed() <= SESSION_TTL => entry.user_id,
+            Some(entry) => {
+                drop(entry);
+                self.sessions.remove(token);
+                return None;
+            }
+            None => return None,
+        };
+
+        self.get_user(user_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|user| AuthUser {
+                id: user.id,
+                username: user.username,
+                is_admin: user.is_admin,
+            })
+            .or_else(|| {
+                self.sessions.remove(token);
+                None
+            })
     }
 
     pub fn reservation_owner(&self, device_id: i64) -> Option<i64> {
@@ -132,7 +148,7 @@ impl AppState {
 
     pub async fn authenticate_headers(&self, headers: &HeaderMap) -> AppResult<Option<AuthUser>> {
         if let Some(token) = session_token_from_headers(headers) {
-            if let Some(user) = self.session_user(&token) {
+            if let Some(user) = self.session_user(&token).await {
                 return Ok(Some(user));
             }
         }
@@ -302,6 +318,50 @@ impl AppState {
                 conn.query_row(
                     "SELECT id, username, is_admin, created FROM users WHERE id = ?1",
                     [id],
+                    user_dto_from_row,
+                )
+                .map_err(Into::into)
+            })
+            .await
+    }
+
+    pub async fn set_user_admin(&self, user_id: i64, is_admin: bool) -> AppResult<UserDto> {
+        self.db
+            .with_conn(|conn| {
+                let existing = conn
+                    .query_row(
+                        "SELECT id, username, is_admin, created FROM users WHERE id = ?1",
+                        [user_id],
+                        user_dto_from_row,
+                    )
+                    .optional()?
+                    .ok_or_else(|| AppError::NotFound("user".to_string()))?;
+
+                if existing.is_admin == is_admin {
+                    return Ok(existing);
+                }
+
+                if existing.is_admin && !is_admin {
+                    let admin_count: i64 = conn.query_row(
+                        "SELECT COUNT(*) FROM users WHERE is_admin = 1",
+                        [],
+                        |row| row.get(0),
+                    )?;
+                    if admin_count <= 1 {
+                        return Err(AppError::Conflict(
+                            "cannot demote the last admin".to_string(),
+                        ));
+                    }
+                }
+
+                conn.execute(
+                    "UPDATE users SET is_admin = ?2 WHERE id = ?1",
+                    params![user_id, if is_admin { 1 } else { 0 }],
+                )?;
+
+                conn.query_row(
+                    "SELECT id, username, is_admin, created FROM users WHERE id = ?1",
+                    [user_id],
                     user_dto_from_row,
                 )
                 .map_err(Into::into)

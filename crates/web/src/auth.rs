@@ -135,6 +135,7 @@ where
         let token = session_token_from_headers(&parts.headers).ok_or(AppError::Unauthorized)?;
         state
             .session_user(&token)
+            .await
             .map(SessionUser)
             .ok_or(AppError::Unauthorized)
     }

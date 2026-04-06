@@ -141,6 +141,7 @@ impl TestApp {
             product: Some("Mock Board".to_string()),
             usb_path: format!("usb-{}", device_key.replace(':', "-")),
             tty_path: std::path::PathBuf::from(format!("/dev/{}", device_key.replace(':', "_"))),
+            hub_location: "1-1".to_string(),
             hub_devnode: "/dev/bus/usb/001/002".to_string(),
             hub_port: 2,
         };
