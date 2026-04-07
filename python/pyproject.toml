@@ -9,7 +9,13 @@ dependencies = [
     "websocket-client>=1.8",
 ]
 
+[project.scripts]
+remote-pi-mcp = "remote_pi.mcp_server:main"
+
 [project.optional-dependencies]
+mcp = [
+    "mcp[cli]>=1,<2",
+]
 test = [
     "pytest>=8.0",
 ]

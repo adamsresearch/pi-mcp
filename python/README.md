@@ -15,6 +15,13 @@ cd python
 pip install -e .
 ```
 
+To install the MCP server as well:
+
+```bash
+cd python
+pip install -e ".[mcp]"
+```
+
 ## Quick Start
 
 ```python
@@ -22,6 +29,62 @@ from remote_pi import RemotePiClient
 
 client = RemotePiClient("http://127.0.0.1:3000", "rp_...")
 ```
+
+## MCP Server
+
+The package includes a stdio-first MCP server built on the official Python MCP SDK.
+That makes it easy to use from Claude, Codex, and other MCP clients without any HTTP
+deployment step.
+
+Set the server URL and API key in the environment, then run the server:
+
+```bash
+export REMOTE_PI_SERVER=http://127.0.0.1:3000
+export REMOTE_PI_KEY=rp_...
+remote-pi-mcp
+```
+
+Useful tools:
+
+| Tool | Description |
+|---|---|
+| `list_devices` | Inspect devices, optionally by tag or state |
+| `reserve_device` / `release_device` | Manage reservations |
+| `power_device` | Power `on`, `off`, or `cycle` a reserved device |
+| `run_serial_command` | One-shot UART write/read for simple commands |
+| `open_serial_session` / `write_serial_session` / `read_serial_session` / `close_serial_session` | Multi-step UART workflows |
+| `bootload_binary` | Upload a binary with the bootloader protocol |
+
+Useful resources:
+
+| Resource | Description |
+|---|---|
+| `remote-pi://config` | Effective connection settings |
+| `remote-pi://devices` | Current device inventory |
+| `remote-pi://reservations` | Active reservation list |
+
+### Claude / Codex Style Config
+
+For clients that launch MCP servers over `stdio`, the important part is the command
+plus the two environment variables:
+
+```json
+{
+  "mcpServers": {
+    "remote-pi": {
+      "command": "remote-pi-mcp",
+      "env": {
+        "REMOTE_PI_SERVER": "http://127.0.0.1:3000",
+        "REMOTE_PI_KEY": "rp_..."
+      }
+    }
+  }
+}
+```
+
+The surrounding wrapper differs by client, but this `command` + `env` block is the
+piece you want whether you are configuring Claude Desktop/Code or another stdio MCP
+host such as Codex.
 
 ## Common Operations
 

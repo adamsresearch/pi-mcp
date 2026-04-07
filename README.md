@@ -117,6 +117,6 @@ crates/device   USB discovery, serial, power control, mock backend
 crates/web      Server, UI, DB, auth, routes, test server
 crates/sdk      Rust API client + WebSocket stream wrapper
 crates/cli      CLI built on the Rust SDK
-python/         Python package and pytest suite
+python/         Python package, MCP server, and pytest suite
 docs/api.yaml   OpenAPI description of the public API
 ```
