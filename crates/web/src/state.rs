@@ -552,7 +552,7 @@ impl AppState {
                     manufacturer: runtime.and_then(|info| info.manufacturer.clone()),
                     product: runtime.and_then(|info| info.product.clone()),
                     tty_path: runtime.map(|info| info.tty_path.display().to_string()),
-                    usb_path: runtime.map(|info| info.usb_path.clone()),
+                    usb_path: runtime.map(|info| info.usb_path.to_string()),
                 }
             })
             .collect::<Vec<_>>();
@@ -560,14 +560,14 @@ impl AppState {
 
         let mut discovered = scan
             .into_values()
-            .filter(|device| !registered_keys.contains(&device.device_key))
+            .filter(|device| !registered_keys.contains(&device.device_key.to_string()))
             .map(|device| DiscoveredDeviceDto {
-                device_key: device.device_key,
+                device_key: device.device_key.to_string(),
                 usb_serial: device.usb_serial,
                 manufacturer: device.manufacturer,
                 product: device.product,
                 tty_path: device.tty_path.display().to_string(),
-                usb_path: device.usb_path,
+                usb_path: device.usb_path.to_string(),
             })
             .collect::<Vec<_>>();
         discovered.sort_by(|left, right| left.device_key.cmp(&right.device_key));

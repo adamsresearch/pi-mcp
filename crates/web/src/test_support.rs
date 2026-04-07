@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use remote_pi_device::mock::MockDeviceBackend;
-use remote_pi_device::{DeviceInfo, DeviceManager};
+use remote_pi_device::{DeviceInfo, DeviceKey, DeviceManager, UsbLocation};
 use reqwest::header::{HeaderMap, HeaderValue, COOKIE};
 use reqwest::Client;
 use serde_json::json;
@@ -137,16 +137,14 @@ impl TestApp {
         device_key: &str,
         usb_serial: Option<&str>,
     ) -> DeviceInfo {
+        let dk = DeviceKey::parse(device_key).expect("valid device key in test");
         let info = DeviceInfo {
-            device_key: device_key.to_string(),
+            device_key: dk,
             usb_serial: usb_serial.map(str::to_string),
             manufacturer: Some("Acme".to_string()),
             product: Some("Mock Board".to_string()),
-            usb_path: format!("usb-{}", device_key.replace(':', "-")),
+            usb_path: UsbLocation::new(1, vec![1, 2]),
             tty_path: std::path::PathBuf::from(format!("/dev/{}", device_key.replace(':', "_"))),
-            hub_location: "1-1".to_string(),
-            hub_devnode: "/dev/bus/usb/001/002".to_string(),
-            hub_port: 2,
         };
         self.backend.insert_device(info.clone()).await;
         info
@@ -178,12 +176,9 @@ impl TestApp {
     }
 
     pub async fn add_and_register_device(&self, device_key: &str, name: Option<&str>) -> DeviceDto {
-        let serial = device_key
-            .strip_prefix("serial:")
-            .map(str::to_string)
-            .or_else(|| Some(device_key.to_string()));
-        self.add_connected_device(device_key, serial.as_deref())
-            .await;
+        let dk = DeviceKey::parse(device_key).expect("valid device key in test");
+        let serial = dk.serial().or(Some(device_key));
+        self.add_connected_device(device_key, serial).await;
         let mut tags = HashMap::new();
         if let Some(name) = name {
             tags.insert("board".to_string(), name.to_string());

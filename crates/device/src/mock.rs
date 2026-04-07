@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::RwLock;
 
-use crate::{BoxedAsyncReadWrite, DeviceBackend, DeviceInfo, Error, PowerAction, Result, UartConfig};
+use crate::{BoxedAsyncReadWrite, DeviceBackend, DeviceInfo, DeviceKey, Error, PowerAction, Result, UartConfig};
 
 /// A function that handles the "device side" of a serial connection.
 pub type SerialHandler =
@@ -36,7 +36,7 @@ fn echo_handler() -> SerialHandler {
 struct MockState {
     devices: HashMap<String, DeviceInfo>,
     known_devices: HashMap<String, DeviceInfo>,
-    power_calls: Vec<(String, PowerAction)>,
+    power_calls: Vec<(DeviceKey, PowerAction)>,
 }
 
 #[derive(Clone)]
@@ -66,7 +66,7 @@ impl MockDeviceBackend {
     pub fn new(devices: impl IntoIterator<Item = DeviceInfo>) -> Self {
         let mut map = HashMap::new();
         for device in devices {
-            map.insert(device.device_key.clone(), device);
+            map.insert(device.device_key.to_string(), device);
         }
 
         Self {
@@ -92,28 +92,24 @@ impl MockDeviceBackend {
         state.devices.clear();
         state.known_devices.clear();
         for device in devices {
-            state
-                .devices
-                .insert(device.device_key.clone(), device.clone());
-            state
-                .known_devices
-                .insert(device.device_key.clone(), device);
+            let key = device.device_key.to_string();
+            state.devices.insert(key.clone(), device.clone());
+            state.known_devices.insert(key, device);
         }
     }
 
     pub async fn insert_device(&self, device: DeviceInfo) {
         let mut state = self.state.write().await;
-        state
-            .known_devices
-            .insert(device.device_key.clone(), device.clone());
-        state.devices.insert(device.device_key.clone(), device);
+        let key = device.device_key.to_string();
+        state.known_devices.insert(key.clone(), device.clone());
+        state.devices.insert(key, device);
     }
 
     pub async fn remove_device(&self, device_key: &str) {
         self.state.write().await.devices.remove(device_key);
     }
 
-    pub async fn power_calls(&self) -> Vec<(String, PowerAction)> {
+    pub async fn power_calls(&self) -> Vec<(DeviceKey, PowerAction)> {
         self.state.read().await.power_calls.clone()
     }
 }
@@ -138,8 +134,9 @@ impl DeviceBackend for MockDeviceBackend {
 
     async fn power_control(&self, info: DeviceInfo, action: PowerAction) -> Result<()> {
         let mut state = self.state.write().await;
-        if !state.known_devices.contains_key(&info.device_key) {
-            return Err(Error::NotFound(info.device_key.clone()));
+        let key = info.device_key.to_string();
+        if !state.known_devices.contains_key(&key) {
+            return Err(Error::NotFound(key));
         }
 
         state.power_calls.push((info.device_key, action));

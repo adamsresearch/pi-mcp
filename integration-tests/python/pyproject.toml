@@ -1,0 +1,12 @@
+[project]
+name = "remote-pi-python-integration-tests"
+version = "0.1.0"
+description = "Hardware integration tests for the Remote Pi Python SDK"
+requires-python = ">=3.11"
+dependencies = [
+    "pytest>=8.0",
+    "remote-pi",
+]
+
+[tool.uv.sources]
+remote-pi = { path = "../../python", editable = true }

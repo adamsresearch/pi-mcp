@@ -1,11 +1,5 @@
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
 use clap::Args;
-
-pub const RULE_FILENAME: &str = "99-remote-pi.rules";
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Args)]
 pub struct SetupArgs {
@@ -20,6 +14,53 @@ pub struct SetupArgs {
 }
 
 pub fn run_setup(args: SetupArgs) -> Result<(), Box<dyn std::error::Error>> {
+    run_setup_impl(args)
+}
+
+#[cfg(target_os = "linux")]
+pub const RULE_FILENAME: &str = "99-remote-pi.rules";
+
+#[cfg(target_os = "linux")]
+pub fn build_udev_rule(group: &str) -> String {
+    format!(
+        "\
+# remote-pi host permissions for uhubctl and USB serial boards
+SUBSYSTEM==\"usb\", DRIVER==\"hub|usb\", MODE=\"0664\", GROUP=\"{group}\"
+SUBSYSTEM==\"usb\", DRIVER==\"hub|usb\", RUN+=\"/bin/sh -c \\\"chown -f root:{group} $sys$devpath/*port*/disable || true\\\"\"
+SUBSYSTEM==\"usb\", DRIVER==\"hub|usb\", RUN+=\"/bin/sh -c \\\"chmod -f 660 $sys$devpath/*port*/disable || true\\\"\"
+KERNEL==\"ttyUSB[0-9]*\", MODE=\"0660\", GROUP=\"{group}\"
+KERNEL==\"ttyACM[0-9]*\", MODE=\"0660\", GROUP=\"{group}\"
+KERNEL==\"ttyAMA[0-9]*\", MODE=\"0660\", GROUP=\"{group}\"
+"
+    )
+}
+
+#[cfg(target_os = "linux")]
+pub fn install_udev_rule(
+    rules_dir: &std::path::Path,
+    rule: &str,
+) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(rules_dir)?;
+    let destination = rules_dir.join(RULE_FILENAME);
+    std::fs::write(&destination, rule)?;
+    Ok(destination)
+}
+
+#[cfg(target_os = "linux")]
+fn run_udevadm(args: &[&str]) -> std::io::Result<()> {
+    let status = std::process::Command::new("udevadm").args(args).status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            format!("udevadm {:?} failed with status {status}", args),
+        ))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run_setup_impl(args: SetupArgs) -> Result<(), Box<dyn std::error::Error>> {
     let rule = build_udev_rule(&args.group);
     let destination = args.rules_dir.join(RULE_FILENAME);
 
@@ -47,40 +88,13 @@ pub fn run_setup(args: SetupArgs) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-pub fn build_udev_rule(group: &str) -> String {
-    format!(
-        "\
-# remote-pi host permissions for uhubctl and USB serial boards
-SUBSYSTEM==\"usb\", DRIVER==\"hub|usb\", MODE=\"0664\", GROUP=\"{group}\"
-SUBSYSTEM==\"usb\", DRIVER==\"hub|usb\", RUN+=\"/bin/sh -c \\\"chown -f root:{group} $sys$devpath/*port*/disable || true\\\"\"
-SUBSYSTEM==\"usb\", DRIVER==\"hub|usb\", RUN+=\"/bin/sh -c \\\"chmod -f 660 $sys$devpath/*port*/disable || true\\\"\"
-KERNEL==\"ttyUSB[0-9]*\", MODE=\"0660\", GROUP=\"{group}\"
-KERNEL==\"ttyACM[0-9]*\", MODE=\"0660\", GROUP=\"{group}\"
-KERNEL==\"ttyAMA[0-9]*\", MODE=\"0660\", GROUP=\"{group}\"
-"
-    )
-}
-
-pub fn install_udev_rule(rules_dir: &Path, rule: &str) -> io::Result<PathBuf> {
-    fs::create_dir_all(rules_dir)?;
-    let destination = rules_dir.join(RULE_FILENAME);
-    fs::write(&destination, rule)?;
-    Ok(destination)
-}
-
-fn run_udevadm(args: &[&str]) -> io::Result<()> {
-    let status = Command::new("udevadm").args(args).status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::Other,
-            format!("udevadm {:?} failed with status {status}", args),
-        ))
-    }
+#[cfg(not(target_os = "linux"))]
+fn run_setup_impl(_args: SetupArgs) -> Result<(), Box<dyn std::error::Error>> {
+    Err("the setup command is only available on Linux (requires udev)".into())
 }
 
 #[cfg(test)]
+#[cfg(target_os = "linux")]
 mod tests {
     use tempfile::tempdir;
 

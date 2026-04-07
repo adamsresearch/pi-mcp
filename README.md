@@ -108,6 +108,8 @@ cd python
 python -m pytest
 ```
 
+Hardware integration tests are documented in [integration-tests/README.md](/mnt/data/projects/stanford/englerverse/remote-pi/integration-tests/README.md).
+
 ### Repo Structure
 
 ```text

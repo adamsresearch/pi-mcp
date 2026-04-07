@@ -778,6 +778,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "integration-tests"
+version = "0.1.0"
+dependencies = [
+ "remote-pi-device",
+ "remote-pi-sdk",
+ "tokio",
+]
+
+[[package]]
 name = "io-kit-sys"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1321,9 +1330,8 @@ name = "remote-pi-device"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "nix 0.29.0",
  "serde",
- "tempfile",
+ "serde_json",
  "thiserror 1.0.69",
  "tokio",
  "tokio-serial",

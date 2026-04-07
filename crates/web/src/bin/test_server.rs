@@ -3,7 +3,7 @@ use std::env;
 use std::sync::Arc;
 
 use remote_pi_device::mock::MockDeviceBackend;
-use remote_pi_device::{DeviceInfo, DeviceManager};
+use remote_pi_device::{DeviceInfo, DeviceKey, DeviceManager, UsbLocation};
 use remote_pi_web::bootstrap::ensure_bootstrap_admin;
 use remote_pi_web::db::Db;
 use remote_pi_web::{app, AppState};
@@ -28,16 +28,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = Db::open_in_memory().await?;
     ensure_bootstrap_admin(&db, Some(admin_password)).await?;
 
+    let dk = DeviceKey::parse(&device_key).expect("valid device key");
     let device = DeviceInfo {
-        usb_serial: device_key.strip_prefix("serial:").map(str::to_string),
-        device_key: device_key.clone(),
+        usb_serial: dk.serial().map(str::to_string),
+        device_key: dk,
         manufacturer: Some("Acme".to_string()),
         product: Some("Python Fixture Board".to_string()),
-        usb_path: "test-usb-1".to_string(),
+        usb_path: UsbLocation::new(1, vec![1, 2]),
         tty_path: std::path::PathBuf::from("/dev/ttyPY0"),
-        hub_location: "1-1".to_string(),
-        hub_devnode: "/dev/bus/usb/001/002".to_string(),
-        hub_port: 2,
     };
     let backend = MockDeviceBackend::new([device.clone()]);
     let state = AppState::new(db, DeviceManager::new(Arc::new(backend)));

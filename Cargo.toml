@@ -4,6 +4,7 @@ members = [
     "crates/web",
     "crates/sdk",
     "crates/cli",
+    "integration-tests/rust",
 ]
 resolver = "2"
 
@@ -26,7 +27,6 @@ futures-util = "0.3"
 http = "1"
 hyper = { version = "1", features = ["full"] }
 maud = { version = "0.26", features = ["axum"] }
-nix = { version = "0.29", features = ["fs", "ioctl", "term"] }
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rusqlite = { version = "0.32", features = ["bundled"] }

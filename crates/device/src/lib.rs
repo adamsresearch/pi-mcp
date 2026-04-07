@@ -1,8 +1,13 @@
+pub mod device_key;
 pub mod discovery;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod power;
 pub mod serial;
+pub mod usb_location;
+
+pub use device_key::DeviceKey;
+pub use usb_location::UsbLocation;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -59,15 +64,12 @@ pub enum PowerAction {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DeviceInfo {
-    pub device_key: String,
+    pub device_key: DeviceKey,
     pub usb_serial: Option<String>,
     pub manufacturer: Option<String>,
     pub product: Option<String>,
-    pub usb_path: String,
+    pub usb_path: UsbLocation,
     pub tty_path: PathBuf,
-    pub hub_location: String,
-    pub hub_devnode: String,
-    pub hub_port: u16,
 }
 
 #[async_trait]
@@ -148,36 +150,12 @@ impl DeviceManager {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct SystemDeviceBackend {
-    sysfs_root: PathBuf,
-    dev_root: PathBuf,
-}
-
-impl Default for SystemDeviceBackend {
-    fn default() -> Self {
-        Self {
-            sysfs_root: PathBuf::from("/sys/bus/usb/devices"),
-            dev_root: PathBuf::from("/dev"),
-        }
-    }
-}
+#[derive(Debug, Clone, Default)]
+pub struct SystemDeviceBackend;
 
 impl SystemDeviceBackend {
-    pub fn new(
-        sysfs_root: impl Into<PathBuf>,
-        dev_root: impl Into<PathBuf>,
-    ) -> Self {
-        Self {
-            sysfs_root: sysfs_root.into(),
-            dev_root: dev_root.into(),
-        }
-    }
-
     async fn current_devices(&self) -> Result<HashMap<String, DeviceInfo>> {
-        let sysfs = self.sysfs_root.clone();
-        let dev = self.dev_root.clone();
-        tokio::task::spawn_blocking(move || discovery::scan_sysfs(&sysfs, &dev))
+        tokio::task::spawn_blocking(discovery::discover_devices)
             .await
             .map_err(|err| Error::Discovery(format!("task join error: {err}")))?
     }
@@ -212,19 +190,20 @@ impl DeviceBackend for SystemDeviceBackend {
     }
 
     async fn power_control(&self, info: DeviceInfo, action: PowerAction) -> Result<()> {
+        let (hub_location, hub_port) = info
+            .usb_path
+            .parent()
+            .ok_or_else(|| Error::Power("device has no parent hub".into()))?;
         debug!(
             device_key = %info.device_key,
-            hub_location = %info.hub_location,
-            hub_devnode = %info.hub_devnode,
-            hub_port = info.hub_port,
+            hub_location = %hub_location,
+            hub_port,
             usb_path = %info.usb_path,
             tty_path = %info.tty_path.display(),
             ?action,
             "issuing system power control"
         );
-        let hub_location = info.hub_location;
-        let port = info.hub_port;
-        tokio::task::spawn_blocking(move || power::power_control(&hub_location, port, action))
+        tokio::task::spawn_blocking(move || power::power_control(&hub_location, hub_port, action))
             .await
             .map_err(|err| Error::Power(format!("task join error: {err}")))?
     }
@@ -234,9 +213,6 @@ fn log_power_target(source: &'static str, info: &DeviceInfo, action: PowerAction
     debug!(
         source,
         device_key = %info.device_key,
-        hub_location = %info.hub_location,
-        hub_devnode = %info.hub_devnode,
-        hub_port = info.hub_port,
         usb_path = %info.usb_path,
         tty_path = %info.tty_path.display(),
         ?action,

@@ -26,9 +26,7 @@ pub async fn list_devices(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
 ) -> AppResult<Json<Vec<DeviceDto>>> {
-    let state_filter: Option<DeviceState> = query
-        .get("state")
-        .and_then(|s| serde_json::from_value(serde_json::Value::String(s.clone())).ok());
+    let state_filter: Option<DeviceState> = query.get("state").and_then(|s| s.parse().ok());
     let tag_filters = query
         .into_iter()
         .filter_map(|(key, value)| key.strip_prefix("tag.").map(|tag| (tag.to_string(), value)))
@@ -208,7 +206,7 @@ pub async fn update_device(
         manufacturer: runtime.and_then(|info| info.manufacturer.clone()),
         product: runtime.and_then(|info| info.product.clone()),
         tty_path: runtime.map(|info| info.tty_path.display().to_string()),
-        usb_path: runtime.map(|info| info.usb_path.clone()),
+        usb_path: runtime.map(|info| info.usb_path.to_string()),
     }))
 }
 

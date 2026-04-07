@@ -266,7 +266,7 @@ async fn reserved_devices_keep_power_on_available_after_they_drop_off_usb() {
     assert_eq!(
         app.backend().power_calls().await,
         vec![(
-            "serial:power-known".to_string(),
+            remote_pi_device::DeviceKey::parse("serial:power-known").unwrap(),
             remote_pi_device::PowerAction::On
         )]
     );

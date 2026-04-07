@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fmt;
+use std::str::FromStr;
 
 use remote_pi_device::PowerAction;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,19 @@ impl fmt::Display for DeviceState {
             Self::Online => write!(f, "online"),
             Self::Offline => write!(f, "offline"),
             Self::Reserved => write!(f, "reserved"),
+        }
+    }
+}
+
+impl FromStr for DeviceState {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "online" => Ok(Self::Online),
+            "offline" => Ok(Self::Offline),
+            "reserved" => Ok(Self::Reserved),
+            _ => Err(()),
         }
     }
 }
