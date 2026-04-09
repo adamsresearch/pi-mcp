@@ -7,7 +7,10 @@ use async_trait::async_trait;
 use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::sync::RwLock;
 
-use crate::{BoxedAsyncReadWrite, DeviceBackend, DeviceInfo, DeviceKey, Error, PowerAction, Result, UartConfig};
+use crate::{
+    BoxedAsyncReadWrite, DeviceBackend, DeviceInfo, DeviceKey, Error, PowerAction, Result,
+    UartConfig,
+};
 
 /// A function that handles the "device side" of a serial connection.
 pub type SerialHandler =
@@ -120,7 +123,11 @@ impl DeviceBackend for MockDeviceBackend {
         Ok(self.state.read().await.devices.clone())
     }
 
-    async fn open_serial(&self, device_key: &str, _config: &UartConfig) -> Result<BoxedAsyncReadWrite> {
+    async fn open_serial(
+        &self,
+        device_key: &str,
+        _config: &UartConfig,
+    ) -> Result<BoxedAsyncReadWrite> {
         if !self.state.read().await.devices.contains_key(device_key) {
             return Err(Error::NotFound(device_key.to_string()));
         }

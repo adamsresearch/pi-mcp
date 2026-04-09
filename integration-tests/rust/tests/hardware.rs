@@ -28,7 +28,10 @@ impl TestEnv {
     fn from_env() -> Option<Self> {
         let url = std::env::var("REMOTE_PI_TEST_URL").ok()?;
         let key = std::env::var("REMOTE_PI_TEST_KEY").ok()?;
-        let device_id: i64 = std::env::var("REMOTE_PI_TEST_DEVICE_ID").ok()?.parse().ok()?;
+        let device_id: i64 = std::env::var("REMOTE_PI_TEST_DEVICE_ID")
+            .ok()?
+            .parse()
+            .ok()?;
         let client = Client::new(&url, &key).expect("invalid REMOTE_PI_TEST_URL");
         Some(Self { client, device_id })
     }
@@ -37,13 +40,10 @@ impl TestEnv {
         let deadline = Instant::now() + timeout;
         loop {
             let devices = self.client.list_devices(None).await.unwrap();
-            if devices
-                .iter()
-                .any(|d| {
-                    d.id == self.device_id
-                        && matches!(d.state, DeviceState::Online | DeviceState::Reserved)
-                })
-            {
+            if devices.iter().any(|d| {
+                d.id == self.device_id
+                    && matches!(d.state, DeviceState::Online | DeviceState::Reserved)
+            }) {
                 return;
             }
             if Instant::now() > deadline {

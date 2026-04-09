@@ -8,7 +8,7 @@ use remote_pi_sdk::{Client, ReserveRequest};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use remote_pi_sdk::{BootloaderConfig, bootload};
+use remote_pi_sdk::{bootload, BootloaderConfig};
 
 #[derive(Debug, Parser)]
 #[command(name = "remote-pi-cli")]

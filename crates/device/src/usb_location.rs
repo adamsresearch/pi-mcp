@@ -105,7 +105,8 @@ impl Serialize for UsbLocation {
 impl<'de> Deserialize<'de> for UsbLocation {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let s = String::deserialize(deserializer)?;
-        Self::parse(&s).ok_or_else(|| serde::de::Error::custom(format!("invalid USB location: {s}")))
+        Self::parse(&s)
+            .ok_or_else(|| serde::de::Error::custom(format!("invalid USB location: {s}")))
     }
 }
 

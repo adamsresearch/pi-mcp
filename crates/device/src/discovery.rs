@@ -3,7 +3,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::process::Command;
 
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::{DeviceInfo, DeviceKey, Result, UsbLocation};
 
@@ -48,6 +48,7 @@ pub struct UhubctlPort {
     pub hub_location: UsbLocation,
     pub port: u16,
     pub device_id: Option<UsbDeviceId>,
+    pub usb_serial: Option<String>,
     pub connected: bool,
 }
 
@@ -86,11 +87,15 @@ pub fn parse_uhubctl_output(output: &str) -> Vec<UhubctlPort> {
             let device_id = remainder
                 .find('[')
                 .and_then(|i| UsbDeviceId::parse_bracket(&remainder[i..]));
+            let usb_serial = remainder
+                .find('[')
+                .and_then(|i| parse_usb_serial_bracket(&remainder[i..]));
 
             ports.push(UhubctlPort {
                 hub_location: hub.clone(),
                 port,
                 device_id,
+                usb_serial,
                 connected,
             });
         }
@@ -129,6 +134,23 @@ pub fn enumerate_serial_ports() -> Result<Vec<SerialPortEntry>> {
     Ok(entries)
 }
 
+fn parse_usb_serial_bracket(s: &str) -> Option<String> {
+    let token = s
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split_whitespace()
+        .last()?;
+    looks_like_usb_serial(token).then(|| token.to_string())
+}
+
+fn looks_like_usb_serial(token: &str) -> bool {
+    token.len() >= 8
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && token.chars().any(|c| c.is_ascii_digit())
+}
+
 // ---------------------------------------------------------------------------
 // Join + top-level discovery
 // ---------------------------------------------------------------------------
@@ -146,10 +168,57 @@ pub fn join_devices(
             .filter(|up| up.connected && up.device_id == Some(sp.device_id))
             .collect();
 
-        let matched = match candidates.len() {
-            0 => continue,
-            1 => candidates[0],
-            _ => candidates[0],
+        let serial_matches: Vec<&UhubctlPort> = sp
+            .serial_number
+            .as_deref()
+            .map(|serial_number| {
+                candidates
+                    .iter()
+                    .copied()
+                    .filter(|up| up.usb_serial.as_deref() == Some(serial_number))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let matched = match serial_matches.as_slice() {
+            [matched] => *matched,
+            [] => match candidates.as_slice() {
+                [] => continue,
+                [matched] if matched.usb_serial.is_none() => *matched,
+                [matched] if sp.serial_number.is_none() => *matched,
+                [matched] => {
+                    warn!(
+                        tty_path = %sp.port_name,
+                        device_id = %sp.device_id,
+                        serial_number = ?sp.serial_number,
+                        uhubctl_serial = ?matched.usb_serial,
+                        hub_location = %matched.hub_location,
+                        hub_port = matched.port,
+                        "serial number mismatch between serial port metadata and uhubctl; skipping device"
+                    );
+                    continue;
+                }
+                _ => {
+                    warn!(
+                        tty_path = %sp.port_name,
+                        device_id = %sp.device_id,
+                        serial_number = ?sp.serial_number,
+                        candidate_count = candidates.len(),
+                        "ambiguous uhubctl matches for serial port; skipping device"
+                    );
+                    continue;
+                }
+            },
+            _ => {
+                warn!(
+                    tty_path = %sp.port_name,
+                    device_id = %sp.device_id,
+                    serial_number = ?sp.serial_number,
+                    candidate_count = serial_matches.len(),
+                    "multiple uhubctl ports reported the same USB serial; skipping device"
+                );
+                continue;
+            }
         };
 
         let usb_path = matched.hub_location.child(matched.port);
@@ -204,4 +273,3 @@ pub fn discover_devices() -> Result<HashMap<String, DeviceInfo>> {
     let serial_ports = enumerate_serial_ports()?;
     Ok(join_devices(&uhubctl_ports, &serial_ports))
 }
-

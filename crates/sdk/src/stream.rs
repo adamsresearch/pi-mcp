@@ -103,9 +103,7 @@ impl UartStream {
                     Err(_) => continue,
                 },
                 Message::Binary(_) => continue,
-                Message::Close(_) => {
-                    return Err(SdkError::Api("websocket closed".to_string()))
-                }
+                Message::Close(_) => return Err(SdkError::Api("websocket closed".to_string())),
                 _ => {}
             }
         }

@@ -28,9 +28,7 @@ pub struct UartConfig {
 
 impl Default for UartConfig {
     fn default() -> Self {
-        Self {
-            baud_rate: 115_200,
-        }
+        Self { baud_rate: 115_200 }
     }
 }
 
@@ -75,7 +73,11 @@ pub struct DeviceInfo {
 #[async_trait]
 pub trait DeviceBackend: Send + Sync + 'static {
     async fn scan(&self) -> Result<HashMap<String, DeviceInfo>>;
-    async fn open_serial(&self, device_key: &str, config: &UartConfig) -> Result<BoxedAsyncReadWrite>;
+    async fn open_serial(
+        &self,
+        device_key: &str,
+        config: &UartConfig,
+    ) -> Result<BoxedAsyncReadWrite>;
     async fn power_control(&self, info: DeviceInfo, action: PowerAction) -> Result<()>;
 }
 
@@ -124,7 +126,11 @@ impl DeviceManager {
             .unwrap_or(false)
     }
 
-    pub async fn open_serial(&self, device_key: &str, config: &UartConfig) -> Result<BoxedAsyncReadWrite> {
+    pub async fn open_serial(
+        &self,
+        device_key: &str,
+        config: &UartConfig,
+    ) -> Result<BoxedAsyncReadWrite> {
         self.backend.open_serial(device_key, config).await
     }
 
@@ -174,7 +180,11 @@ impl DeviceBackend for SystemDeviceBackend {
         self.current_devices().await
     }
 
-    async fn open_serial(&self, device_key: &str, config: &UartConfig) -> Result<BoxedAsyncReadWrite> {
+    async fn open_serial(
+        &self,
+        device_key: &str,
+        config: &UartConfig,
+    ) -> Result<BoxedAsyncReadWrite> {
         let info = self.device_info(device_key).await?;
         let tty_path = info.tty_path;
         let config = *config;

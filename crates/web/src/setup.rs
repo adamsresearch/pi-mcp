@@ -36,10 +36,7 @@ KERNEL==\"ttyAMA[0-9]*\", MODE=\"0660\", GROUP=\"{group}\"
 }
 
 #[cfg(target_os = "linux")]
-pub fn install_udev_rule(
-    rules_dir: &std::path::Path,
-    rule: &str,
-) -> std::io::Result<PathBuf> {
+pub fn install_udev_rule(rules_dir: &std::path::Path, rule: &str) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(rules_dir)?;
     let destination = rules_dir.join(RULE_FILENAME);
     std::fs::write(&destination, rule)?;

@@ -90,8 +90,7 @@ async fn hardware_discover_echo_and_power_cycle() {
     power::power_control(&hub, hub_port, PowerAction::Cycle).expect("power cycle failed");
 
     // Wait for USB re-enumeration (cycle delay + re-enumeration headroom).
-    let device =
-        wait_for_device(&serial, POWER_CYCLE_DELAY + Duration::from_secs(10));
+    let device = wait_for_device(&serial, POWER_CYCLE_DELAY + Duration::from_secs(10));
 
     // -- echo after power cycle --
     assert_echo(&device, b"post-cycle ping\n").await;

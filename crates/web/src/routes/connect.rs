@@ -92,7 +92,11 @@ async fn handle_socket(socket: WebSocket, state: AppState, device_key: String) {
     let mut uart_config = UartConfig::default();
 
     loop {
-        let serial = match state.device_manager.open_serial(&device_key, &uart_config).await {
+        let serial = match state
+            .device_manager
+            .open_serial(&device_key, &uart_config)
+            .await
+        {
             Ok(serial) => {
                 debug!(device_key = %device_key, baud_rate = uart_config.baud_rate, "serial bridge opened");
                 serial
@@ -201,7 +205,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, device_key: String) {
                 uart_config = new_config;
                 let _ = send_message(
                     &mut sender,
-                    &ServerMessage::UartConfigured { baud_rate: uart_config.baud_rate },
+                    &ServerMessage::UartConfigured {
+                        baud_rate: uart_config.baud_rate,
+                    },
                 )
                 .await;
                 continue;
@@ -236,7 +242,10 @@ async fn handle_text_message(
             Ok(ControlAction::Continue)
         }
         SocketControlMessage::SetUart { baud_rate } => {
-            debug!(device_key, baud_rate, "received UART reconfiguration request");
+            debug!(
+                device_key,
+                baud_rate, "received UART reconfiguration request"
+            );
             Ok(ControlAction::Reconfigure(UartConfig { baud_rate }))
         }
     }

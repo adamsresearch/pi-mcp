@@ -153,9 +153,7 @@ fn pi_simulator_bad_crc() -> SerialHandler {
 async fn setup(handler: SerialHandler) -> (TestApp, Client, i64) {
     let backend = MockDeviceBackend::default().with_serial_handler(handler);
     let app = TestApp::spawn_with_backend(backend).await;
-    let device = app
-        .add_and_register_device("serial:boot-board", None)
-        .await;
+    let device = app.add_and_register_device("serial:boot-board", None).await;
     let api_key = app.create_api_key("bootloader").await;
     let client = Client::new(app.base_url(), &api_key).unwrap();
     client
@@ -268,7 +266,9 @@ async fn bootloader_timeout() {
         ..Default::default()
     };
 
-    let err = bootload(stream, b"code", &config, |_| {}).await.unwrap_err();
+    let err = bootload(stream, b"code", &config, |_| {})
+        .await
+        .unwrap_err();
     assert!(
         err.to_string().contains("timeout"),
         "expected timeout error, got: {err}"
